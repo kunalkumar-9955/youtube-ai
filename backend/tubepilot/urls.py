@@ -18,4 +18,5 @@ urlpatterns = [
     # Domain Resources
     path('api/v1/accounts/', include('apps.accounts.urls')),
     path('api/v1/channels/', include('apps.channels.urls')),
+    path('api/v1/research/', include('apps.research.urls')),
 ]

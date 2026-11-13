@@ -50,6 +50,8 @@ INSTALLED_APPS = [
     'apps.core.apps.CoreConfig',
     'apps.accounts.apps.AccountsConfig',
     'apps.channels.apps.ChannelsConfig',
+    'apps.ai_engine.apps.AIEngineConfig',
+    'apps.research.apps.ResearchConfig',
 ]
 
 MIDDLEWARE = [

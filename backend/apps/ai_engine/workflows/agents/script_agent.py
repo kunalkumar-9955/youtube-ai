@@ -1,0 +1,66 @@
+import logging
+from typing import Dict, Any
+from apps.ai_engine.workflows.state import ResearchWorkflowState
+from apps.ai_engine.workflows.schemas import ScriptOutput
+from apps.ai_engine.providers.factory import get_ai_provider
+
+logger = logging.getLogger('tubepilot.agents.script')
+
+def script_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
+    """
+    Agent 4: Script Generation Agent
+    Generates complete production scripts with scene-by-scene visual cues,
+    storytelling, narration, and CTA (supporting English & Hindi).
+    """
+    logger.info("Executing Script Generation Agent for: %s", state['topic_title'])
+    history = list(state.get('step_history', []))
+    history.append("script_agent")
+
+    idea = state.get('selected_idea')
+    if not idea:
+        # Fallback to general topic if no idea was generated
+        idea = {
+            'title': state['topic_title'],
+            'format': 'LONG_FORM',
+            'audience_profile': 'Target viewers',
+            'content_angle': 'Comprehensive walkthrough',
+            'hook': f"Why you need to know about {state['topic_title']} today."
+        }
+
+    lang = state.get('target_language', 'en')
+    provider = get_ai_provider()
+
+    lang_instruction = "Write the narration entirely in Hindi (using Devanagari or natural conversational Hindi)." if lang == 'hi' else "Write the narration in clear, punchy English."
+
+    prompt = (
+        f"Idea Title: {idea.get('title')}\n"
+        f"Format: {idea.get('format')}\n"
+        f"Angle: {idea.get('content_angle')}\n"
+        f"Hook Concept: {idea.get('hook')}\n"
+        f"Language: {lang} ({lang_instruction})\n\n"
+        f"Create a high-retention video script. Include an opening 5-second hook, a captivating storyline, "
+        f"scene-by-scene visual cues with narrations, and a compelling call-to-action (CTA)."
+    )
+
+    try:
+        script_obj: ScriptOutput = provider.generate_structured(
+            prompt=prompt,
+            schema=ScriptOutput,
+            system_prompt="You are a professional YouTube Scriptwriter and Retention Director."
+        )
+        return {
+            'script': script_obj.model_dump(),
+            'tokens_consumed': state.get('tokens_consumed', 0) + 350,
+            'step_history': history,
+            'status': 'SCRIPT_GENERATED'
+        }
+    except Exception as e:
+        logger.exception("Script Agent error: %s", e)
+        errors = list(state.get('errors', []))
+        errors.append(f"Script Agent failed: {str(e)}")
+        return {
+            'errors': errors,
+            'step_history': history,
+            'status': 'FAILED'
+        }
+

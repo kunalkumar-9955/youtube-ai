@@ -74,3 +74,4 @@ class IsTenantAdminOrOwner(permissions.BasePermission):
             return False
 
         return membership.role in ['OWNER', 'ADMIN']
+

@@ -1,0 +1,94 @@
+import time
+import json
+import logging
+from abc import ABC, abstractmethod
+from typing import Any, Dict, List, Optional, Type
+from pydantic import BaseModel, ValidationError
+
+logger = logging.getLogger('tubepilot.ai_engine')
+
+class BaseAIProvider(ABC):
+    """
+    Abstract AI Provider enforcing modularity, resilience, and structured outputs.
+    Guarantees ₹0 recurring costs by prioritizing local execution.
+    """
+    def __init__(self, model_name: str, timeout: int = 45, max_retries: int = 2):
+        self.model_name = model_name
+        self.timeout = timeout
+        self.max_retries = max_retries
+
+    @abstractmethod
+    def health_check(self) -> Dict[str, Any]:
+        """Verify provider availability and runtime latency."""
+        pass
+
+    @abstractmethod
+    def generate(self, prompt: str, system_prompt: Optional[str] = None, **kwargs) -> Dict[str, Any]:
+        """
+        Generate text response.
+        Returns dict with:
+        - 'text': str
+        - 'model': str
+        - 'latency_ms': float
+        - 'tokens_used': int
+        """
+        pass
+
+    @abstractmethod
+    def chat(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
+        """Chat completion."""
+        pass
+
+    def generate_structured(
+        self,
+        prompt: str,
+        schema: Type[BaseModel],
+        system_prompt: Optional[str] = None,
+        **kwargs
+    ) -> BaseModel:
+        """
+        Generates response and validates against a Pydantic schema.
+        Includes automatic retry and JSON error correction.
+        """
+        schema_json = json.dumps(schema.model_json_schema(), indent=2)
+        system_instruction = (
+            f"{system_prompt or ''}\n\n"
+            f"IMPORTANT: You must respond ONLY with a valid JSON object matching this schema:\n"
+            f"{schema_json}\n"
+            f"Do not include any commentary, Markdown backticks, or text before or after the JSON."
+        )
+
+        last_error = None
+        for attempt in range(1, self.max_retries + 2):
+            try:
+                start = time.perf_counter()
+                raw_res = self.generate(
+                    prompt=prompt,
+                    system_prompt=system_instruction,
+                    format='json',
+                    **kwargs
+                )
+                text = raw_res.get('text', '').strip()
+
+                # Clean markdown backticks if model wrapped JSON
+                if text.startswith('```json'):
+                    text = text[7:]
+                elif text.startswith('```'):
+                    text = text[3:]
+                if text.endswith('```'):
+                    text = text[:-3]
+                text = text.strip()
+
+                parsed_dict = json.loads(text)
+                validated_obj = schema.model_validate(parsed_dict)
+                duration = round((time.perf_counter() - start) * 1000, 2)
+                logger.info("Structured generation succeeded on attempt %d (%dms)", attempt, duration)
+                return validated_obj
+            except (json.JSONDecodeError, ValidationError) as e:
+                last_error = e
+                logger.warning("Attempt %d failed structured validation: %s", attempt, str(e))
+                # Add error reflection to prompt on retry
+                prompt = f"{prompt}\n\nPREVIOUS ERROR: {str(e)}. Please correct the JSON syntax to match the exact schema."
+
+        raise ValueError(f"Failed to generate structured output after {self.max_retries + 1} attempts: {last_error}")
+

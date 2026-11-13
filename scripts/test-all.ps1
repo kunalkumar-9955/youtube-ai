@@ -1,8 +1,8 @@
-# TubePilot AI - Phase 1 Master Verification Suite
+# TubePilot AI - Master Verification Suite (Phases 1 & 2)
 $ErrorActionPreference = "Continue"
 
 Write-Host "======================================================" -ForegroundColor Cyan
-Write-Host "   TUBEPILOT AI - PHASE 1 COMPREHENSIVE TEST SUITE   " -ForegroundColor Cyan
+Write-Host "   TUBEPILOT AI - COMPREHENSIVE VERIFICATION SUITE    " -ForegroundColor Cyan
 Write-Host "======================================================" -ForegroundColor Cyan
 
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")

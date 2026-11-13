@@ -7,18 +7,25 @@ import {
   LayoutDashboard, 
   Youtube, 
   ShieldCheck, 
-  Clapperboard, 
   Settings, 
   Cpu, 
-  Layers
+  Layers,
+  BrainCircuit,
+  Compass,
+  Sparkles,
+  ScrollText,
+  History
 } from 'lucide-react';
 
 const navItems = [
   { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-  { name: 'YouTube Channels', href: '/channels', icon: Youtube },
+  { name: 'AI Control Center', href: '/ai', icon: BrainCircuit, badge: 'Local' },
+  { name: 'Research Studio', href: '/research', icon: Compass },
+  { name: 'Topic Discovery', href: '/topics', icon: Sparkles },
+  { name: 'Script Studio', href: '/scripts', icon: ScrollText },
+  { name: 'Agent History', href: '/history', icon: History },
   { name: 'Human Approvals', href: '/approvals', icon: ShieldCheck, badge: 'Required' },
-  { name: 'Content Pipeline', href: '/pipeline', icon: Clapperboard },
-  { name: 'AI Models (Local)', href: '/models', icon: Cpu },
+  { name: 'YouTube Channels', href: '/channels', icon: Youtube },
   { name: 'Tenants & Orgs', href: '/organizations', icon: Layers },
   { name: 'System Settings', href: '/settings', icon: Settings },
 ];

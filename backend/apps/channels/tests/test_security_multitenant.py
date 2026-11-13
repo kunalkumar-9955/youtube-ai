@@ -185,3 +185,4 @@ class TestApprovalSecurity:
         assert self.draft.status == 'DRAFT'
         with pytest.raises(ValidationError, match="Publishing blocked"):
             self.draft.verify_publish_readiness()
+
