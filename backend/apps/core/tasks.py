@@ -37,3 +37,19 @@ def execute_research_workflow_task(self, topic_id, organization_id):
     topic.save()
     return result
 
+
+@shared_task(bind=True, max_retries=2)
+def test_retry_failure_task(self, should_fail: bool = True):
+    """Test task for verifying retry and failure handling."""
+    logger.info("Executing test_retry_failure_task(should_fail=%s, retries=%s)", should_fail, self.request.retries)
+    if should_fail:
+        try:
+            raise ValueError("Simulated verification exception for Celery retry audit.")
+        except ValueError as exc:
+            if self.request.retries < self.max_retries:
+                logger.warning("Retrying test task, attempt %s of %s", self.request.retries + 1, self.max_retries)
+                raise self.retry(exc=exc, countdown=1)
+            raise exc
+    return "Verification success"
+
+

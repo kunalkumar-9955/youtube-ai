@@ -1,4 +1,6 @@
+import os
 import hashlib
+from typing import Optional
 from django.db import models
 from django.conf import settings
 from django.utils import timezone
@@ -92,8 +94,14 @@ class VideoDraft(BaseTenantModel):
     tags = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='DRAFT')
 
-    # Security & Integrity: Hash of (title + script + description + tags)
+    # Security & Integrity: Hash of (title + script + description + tags + video_hash + script_version)
     content_hash = models.CharField(max_length=64, blank=True, null=True, help_text="Cryptographic SHA256 of approved content")
+    
+    # Task 6: Final Rendered Video File & Script Version Binding
+    video_file_path = models.CharField(max_length=1000, blank=True, null=True, help_text="Absolute path to rendered video cut on local storage")
+    video_file_hash = models.CharField(max_length=64, blank=True, null=True, help_text="Cryptographic SHA256 of rendered video binary")
+    approved_script_version = models.PositiveIntegerField(null=True, blank=True, help_text="Exact ScriptVersion bound to this human approval")
+
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -109,30 +117,54 @@ class VideoDraft(BaseTenantModel):
         verbose_name_plural = 'Video Drafts'
         ordering = ['-created_at']
 
+    @staticmethod
+    def hash_file(file_path: str) -> Optional[str]:
+        """Calculates SHA-256 hash of a local binary file in chunks."""
+        if not file_path or not os.path.exists(file_path):
+            return None
+        hasher = hashlib.sha256()
+        with open(file_path, 'rb') as f:
+            while chunk := f.read(65536):
+                hasher.update(chunk)
+        return hasher.hexdigest()
+
     def compute_hash(self) -> str:
         tag_str = ','.join(sorted(self.tags)) if isinstance(self.tags, list) else str(self.tags)
-        payload = f"{self.title}|{self.script}|{self.description}|{tag_str}"
+        vid_hash = self.video_file_hash or ''
+        script_ver = str(self.approved_script_version or '')
+        payload = f"{self.title}|{self.script}|{self.description}|{tag_str}|{vid_hash}|{script_ver}"
         return hashlib.sha256(payload.encode('utf-8')).hexdigest()
+
+    def invalidate_approval(self, reason: str = "Content or video file modified after approval."):
+        """Invalidates human approval due to post-approval modification."""
+        self.status = 'DRAFT'
+        self.approved_by = None
+        self.approved_at = None
+        self.content_hash = None
+        self.rejection_reason = reason
 
     def clean(self):
         super().clean()
-        # If approved, verify that content matches the signed hash
+        # If approved, verify that content and video file match signed hashes
         if self.status == 'APPROVED' and self.content_hash:
+            # If video file is registered on disk, check its binary integrity
+            if self.video_file_path and os.path.exists(self.video_file_path):
+                disk_hash = self.hash_file(self.video_file_path)
+                if self.video_file_hash and disk_hash != self.video_file_hash:
+                    self.invalidate_approval("Rendered video file modified after approval.")
             current_hash = self.compute_hash()
             if current_hash != self.content_hash:
                 # Content has been modified after approval! Invalidate approval immediately!
-                self.status = 'DRAFT'
-                self.approved_by = None
-                self.approved_at = None
-                self.content_hash = None
+                self.invalidate_approval("Content modified after approval.")
 
     def save(self, *args, **kwargs):
         self.clean()
         super().save(*args, **kwargs)
 
-    def approve(self, user):
+    def approve(self, user, script_version: Optional[int] = None, video_path: Optional[str] = None):
         """
         Grants human approval. Only authorized members of the channel's organization can approve.
+        Cryptographically binds to exact script version and rendered video binary file.
         """
         if not user or not user.is_authenticated:
             raise PermissionDenied("Authentication required for human approval.")
@@ -141,6 +173,13 @@ class VideoDraft(BaseTenantModel):
         membership = user.memberships.filter(organization=self.organization).first()
         if not user.is_superuser and (not membership or not (membership.can_approve_videos or membership.role in ['OWNER', 'ADMIN', 'REVIEWER'])):
             raise PermissionDenied("User does not have sign-off permission in this workspace.")
+
+        if script_version is not None:
+            self.approved_script_version = script_version
+
+        if video_path:
+            self.video_file_path = video_path
+            self.video_file_hash = self.hash_file(video_path)
 
         self.status = 'APPROVED'
         self.approved_by = user
@@ -166,6 +205,11 @@ class VideoDraft(BaseTenantModel):
     def verify_publish_readiness(self):
         """
         Absolute gatekeeper before any upload or publish action.
+        Verifies:
+        1. Human approval status is APPROVED.
+        2. Approver is recorded.
+        3. Content cryptographic hash matches.
+        4. Rendered video binary hash matches if a video file is attached.
         """
         if getattr(settings, 'ENFORCE_HUMAN_APPROVAL', True) or self.channel.human_approval_required:
             if self.status != 'APPROVED':
@@ -174,6 +218,12 @@ class VideoDraft(BaseTenantModel):
                 raise ValidationError("Publishing blocked: No human approver recorded.")
             if self.compute_hash() != self.content_hash:
                 raise ValidationError("Publishing blocked: Content was altered after human sign-off.")
+            if self.video_file_path:
+                if not os.path.exists(self.video_file_path):
+                    raise ValidationError("Publishing blocked: Approved video file not found on disk.")
+                disk_hash = self.hash_file(self.video_file_path)
+                if self.video_file_hash and disk_hash != self.video_file_hash:
+                    raise ValidationError("Publishing blocked: Video binary altered or re-rendered after approval.")
         return True
 
     def __str__(self):

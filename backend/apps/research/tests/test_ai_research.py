@@ -47,7 +47,7 @@ class TestAIResearchPipeline:
         """Verify that provider validates structured output with Pydantic."""
         provider = get_ai_provider()
         health = provider.health_check()
-        assert health['status'] in ['connected', 'offline']
+        assert health['status'] in ['connected', 'offline', 'fallback_mode']
 
         # Test structured generation
         prompt = "Analyze YouTube topics around Python web automation."

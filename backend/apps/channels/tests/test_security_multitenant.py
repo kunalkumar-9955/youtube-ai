@@ -186,3 +186,31 @@ class TestApprovalSecurity:
         with pytest.raises(ValidationError, match="Publishing blocked"):
             self.draft.verify_publish_readiness()
 
+    def test_video_binary_hash_binding_and_tamper_invalidation(self, tmp_path):
+        # 1. Create a simulated rendered video cut file
+        video_file = tmp_path / "rendered_cut.mp4"
+        video_file.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00valid_video_bytes")
+
+        # 2. Approve draft bound to script version 3 and the rendered video file
+        self.draft.approve(self.reviewer, script_version=3, video_path=str(video_file))
+        assert self.draft.status == 'APPROVED'
+        assert self.draft.approved_script_version == 3
+        assert self.draft.video_file_hash == VideoDraft.hash_file(str(video_file))
+        assert self.draft.verify_publish_readiness() is True
+
+        # 3. Simulate binary tampering of rendered video on disk
+        video_file.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00INJECTED_UNAUTHORIZED_SCENE")
+        
+        # 4. Trigger validation / save
+        self.draft.save()
+
+        # 5. Verify approval was completely invalidated
+        assert self.draft.status == 'DRAFT'
+        assert self.draft.approved_by is None
+        assert self.draft.content_hash is None
+
+        # 6. Verify publishing is strictly blocked
+        with pytest.raises(ValidationError, match="Publishing blocked"):
+            self.draft.verify_publish_readiness()
+
+

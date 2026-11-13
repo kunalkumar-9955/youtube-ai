@@ -195,8 +195,13 @@ class AIProviderStatusView(APIView):
         except Exception:
             pass
 
+        is_real_ai = health.get('is_real_ai', False)
+        real_ai_available = health.get('target_model_ready', False) and health.get('status') == 'connected'
+
         return Response({
             'status': 'success',
+            'is_real_ai': is_real_ai,
+            'real_ai_available': real_ai_available,
             'provider': health,
             'gpu': gpu_info,
             'default_model': provider.model_name,
@@ -220,9 +225,12 @@ class AIPromptTestView(APIView):
             return Response({'error': 'Prompt is required.'}, status=status.HTTP_400_BAD_REQUEST)
         provider = get_ai_provider()
         res = provider.generate_text(prompt=prompt, system_prompt="You are TubePilot AI assistant.")
+        is_real_ai = getattr(res, 'is_real_ai', False) if hasattr(res, 'is_real_ai') else (provider.health_check().get('is_real_ai', False))
         return Response({
             'response': res.text,
             'latency_ms': res.latency_ms,
             'model': res.model_name,
-            'tokens_used': res.tokens_used
+            'tokens_used': res.tokens_used,
+            'is_real_ai': is_real_ai,
+            'provider_name': provider.__class__.__name__
         }, status=status.HTTP_200_OK)

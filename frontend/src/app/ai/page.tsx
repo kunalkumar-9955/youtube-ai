@@ -94,13 +94,20 @@ export default function AIPage() {
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
           <div className="flex items-center justify-between text-slate-400 text-xs font-mono mb-2">
             <span>ACTIVE PROVIDER</span>
-            <span className="flex items-center gap-1 text-emerald-400">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              ONLINE
-            </span>
+            {aiStatus?.provider?.status === 'connected' && aiStatus?.provider?.target_model_ready ? (
+              <span className="flex items-center gap-1 text-emerald-400 font-bold">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                ONLINE (GPU)
+              </span>
+            ) : (
+              <span className="flex items-center gap-1 text-amber-400 font-bold">
+                <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                FALLBACK SIMULATION
+              </span>
+            )}
           </div>
           <div className="text-xl font-bold text-white tracking-tight">
-            {aiStatus?.provider.provider || 'Local Deterministic'}
+            {aiStatus?.provider.provider || 'Local Fallback'}
           </div>
           <div className="mt-3 flex items-center justify-between text-xs text-slate-400 border-t border-slate-800/80 pt-3">
             <span>Target Model:</span>
@@ -159,6 +166,19 @@ export default function AIPage() {
           </div>
         </div>
       </div>
+
+      {/* Offline Fallback Transparency Alert */}
+      {(!aiStatus?.provider?.status || aiStatus?.provider?.status !== 'connected' || !aiStatus?.provider?.target_model_ready) && (
+        <div className="bg-amber-950/30 border border-amber-800/60 rounded-xl p-4 flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+          <div className="text-xs text-amber-200 leading-relaxed">
+            <strong className="font-semibold text-amber-300 block mb-0.5">
+              NOTICE: Ollama Daemon is Offline on Port 11434 (Deterministic Fallback Mode Active)
+            </strong>
+            The local Ollama service is not currently running and local model weights are not present. TubePilot AI is operating in deterministic offline simulation mode so you can develop, test multi-tenant workflows, and verify scene cue generation without paying for cloud LLM APIs.
+          </div>
+        </div>
+      )}
 
       {/* Interactive AI Prompt Tester */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-sm">

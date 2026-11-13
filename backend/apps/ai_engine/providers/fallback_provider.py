@@ -14,12 +14,14 @@ class FallbackAIProvider(BaseAIProvider):
 
     def health_check(self) -> Dict[str, Any]:
         return {
-            'status': 'connected',
-            'provider': 'Local Fallback Engine (Zero-Cost)',
+            'status': 'fallback_mode',
+            'provider': 'Local Fallback Engine (Simulated / Heuristic)',
             'latency_ms': 1.2,
-            'available_models': [self.model_name],
+            'available_models': [],
             'target_model': self.model_name,
-            'target_model_ready': True,
+            'target_model_ready': False,
+            'is_real_ai': False,
+            'warning': 'Ollama service is offline on 127.0.0.1:11434. Real LLM inference is not active. Using deterministic heuristic simulation.',
         }
 
     def generate(self, prompt: str, system_prompt: Optional[str] = None, **kwargs) -> Dict[str, Any]:
@@ -120,14 +122,17 @@ class FallbackAIProvider(BaseAIProvider):
                 mock_json = {"status": "success", "content": "Simulated local generation"}
             response_text = json.dumps(mock_json)
         else:
-            response_text = f"Simulated generation for prompt: {prompt[:80]}"
+            response_text = f"[SIMULATED HEURISTIC - REAL OLLAMA OFFLINE]\nSimulated response for prompt: {prompt[:80]}"
 
         latency = round((time.perf_counter() - start) * 1000, 2)
         return {
             'text': response_text,
             'model': self.model_name,
             'latency_ms': latency,
-            'tokens_used': 150,
+            'tokens_used': 0,
+            'is_real_ai': False,
+            'is_simulated': True,
+            'provider': 'fallback_simulated'
         }
 
     def chat(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:

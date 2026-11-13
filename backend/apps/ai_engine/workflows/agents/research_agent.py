@@ -18,11 +18,12 @@ def research_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
 
     # Ingest YouTube sources
     yt = YouTubeResearchService()
-    raw_sources = yt.search_topic_videos(query=state['topic_title'], max_results=4)
+    yt_res = yt.search_topic_videos(query=state['topic_title'], max_results=4)
+    raw_sources = yt_res.get('items', []) if isinstance(yt_res, dict) else yt_res
 
     # Prompt AI provider to structure the research report
     provider = get_ai_provider()
-    sources_summary = "\n".join([f"- {s['title']} ({s['channel_title']}): {s['view_count']} views" for s in raw_sources])
+    sources_summary = "\n".join([f"- {s.get('title')} ({s.get('channel_title')}): {s.get('view_count', 0)} views [{s.get('source_type', 'METADATA')}]" for s in raw_sources])
     prompt = (
         f"Analyze these top-performing video titles on YouTube for the topic '{state['topic_title']}':\n"
         f"{sources_summary}\n\n"

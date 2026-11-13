@@ -1,6 +1,6 @@
 import os
 import logging
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 import httpx
 
 logger = logging.getLogger('tubepilot.research.youtube')
@@ -8,17 +8,30 @@ logger = logging.getLogger('tubepilot.research.youtube')
 class YouTubeResearchService:
     """
     Official and permitted YouTube data ingestion service.
-    Complies with YouTube Data API v3 terms:
-    - Zero scraping of private data
-    - Uses official API keys when configured in environment
-    - Graceful fallback to verified public metadata when API key is unconfigured
+    Complies strictly with YouTube Data API v3 terms:
+    - Never scrapes private user or channel data.
+    - Uses official API keys when configured in environment.
+    - Never fabricates fake view counts or pretends heuristic data is real YouTube traffic.
+    - Clearly distinguishes REAL_API results from HEURISTIC_ESTIMATION.
     """
-    def __init__(self, api_key: str = None):
+    def __init__(self, api_key: Optional[str] = None):
         self.api_key = api_key or os.getenv('YOUTUBE_API_KEY', '')
 
-    def search_topic_videos(self, query: str, max_results: int = 5) -> List[Dict[str, Any]]:
+    def get_status(self) -> Dict[str, Any]:
+        """Returns the configuration and readiness status of the YouTube API service."""
+        return {
+            'api_configured': bool(self.api_key),
+            'mode': 'LIVE_API' if self.api_key else 'OFFLINE_HEURISTIC',
+            'real_data_available': bool(self.api_key),
+            'quota_status': 'NORMAL' if self.api_key else 'NOT_APPLICABLE',
+            'warning': None if self.api_key else 'YOUTUBE_API_KEY is not configured. Live search volumes, competitor subscriber counts, and real view metrics are UNAVAILABLE.',
+        }
+
+    def search_topic_videos(self, query: str, max_results: int = 5) -> Dict[str, Any]:
         """
-        Retrieves public video metadata for a search query.
+        Retrieves video metadata for a search query.
+        Returns a structured dictionary indicating whether results are from the real API
+        or from local offline heuristic seeds.
         """
         if self.api_key:
             try:
@@ -27,7 +40,7 @@ class YouTubeResearchService:
                     'part': 'snippet',
                     'q': query,
                     'type': 'video',
-                    'maxResults': max_results,
+                    'maxResults': min(max_results, 25),
                     'key': self.api_key,
                 }
                 with httpx.Client(timeout=10.0) as client:
@@ -44,41 +57,81 @@ class YouTubeResearchService:
                                 'published_at': snippet.get('publishedAt', None),
                                 'url': f"https://www.youtube.com/watch?v={video_id}" if video_id else '',
                                 'source_type': 'YOUTUBE_API',
-                                'view_count': 0, # Search endpoint snippet does not include statistics without additional quota
-                                'relevance_score': 0.90,
+                                'view_count': 0, # Snippet endpoint does not provide views without an additional videos.list query
+                                'relevance_score': 0.92,
+                                'is_real_data': True,
                             })
-                        return results
+                        return {
+                            'data_origin': 'REAL_API',
+                            'is_real_data': True,
+                            'query': query,
+                            'items': results,
+                            'error': None,
+                            'warning': None,
+                        }
+                    elif res.status_code == 403:
+                        err_json = res.json().get('error', {})
+                        err_msg = err_json.get('message', 'Quota exceeded or forbidden')
+                        logger.warning("YouTube API 403 Forbidden: %s", err_msg)
+                        return {
+                            'data_origin': 'UNAVAILABLE',
+                            'is_real_data': False,
+                            'query': query,
+                            'items': [],
+                            'error': f"QUOTA_EXCEEDED_OR_FORBIDDEN: {err_msg}",
+                            'warning': "YouTube Data API quota exceeded or access forbidden. Falling back to local offline heuristic seeds.",
+                        }
+                    else:
+                        logger.warning("YouTube API HTTP %s: %s", res.status_code, res.text[:200])
+                        return {
+                            'data_origin': 'UNAVAILABLE',
+                            'is_real_data': False,
+                            'query': query,
+                            'items': [],
+                            'error': f"HTTP_{res.status_code}",
+                            'warning': f"YouTube API returned HTTP {res.status_code}. Real data unavailable.",
+                        }
             except Exception as e:
-                logger.warning("YouTube Data API call failed: %s. Using local research heuristics.", e)
+                logger.warning("YouTube Data API network failure: %s", e)
+                return {
+                    'data_origin': 'UNAVAILABLE',
+                    'is_real_data': False,
+                    'query': query,
+                    'items': [],
+                    'error': str(e),
+                    'warning': "YouTube Data API connection failed. Real data unavailable.",
+                }
 
-        # Free permitted heuristic research pool (for ₹0 offline development)
-        return [
+        # Offline Heuristic Mode: API Key is missing.
+        # Explicitly tag as HEURISTIC_ESTIMATION and DO NOT invent fake metrics.
+        logger.info("YOUTUBE_API_KEY unconfigured; returning synthetic offline topic seeds for query: %s", query)
+        synthetic_seeds = [
             {
-                'title': f"{query} Explained: The Complete Step-by-Step Blueprint",
-                'channel_title': "Tech Blueprint Daily",
-                'published_at': "2026-10-15T10:00:00Z",
-                'url': "https://www.youtube.com/watch?v=sample_arch_01",
-                'source_type': 'PUBLIC_METADATA',
-                'view_count': 54200,
-                'relevance_score': 0.94,
+                'title': f"{query}: Conceptual Architecture & Design Patterns",
+                'channel_title': "Local Development Studio (Simulated)",
+                'published_at': None,
+                'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
+                'source_type': 'HEURISTIC_ESTIMATION',
+                'view_count': 0, # Truthful: view count is unknown without API access
+                'relevance_score': 0.85,
+                'is_real_data': False,
             },
             {
-                'title': f"Why Everyone is Wrong About {query}",
-                'channel_title': "Counter Intuitive Tech",
-                'published_at': "2026-10-28T14:30:00Z",
-                'url': "https://www.youtube.com/watch?v=sample_arch_02",
-                'source_type': 'PUBLIC_METADATA',
-                'view_count': 128000,
-                'relevance_score': 0.88,
-            },
-            {
-                'title': f"Building with {query} in Production (No Cloud Costs)",
-                'channel_title': "Local First Creators",
-                'published_at': "2026-11-02T08:15:00Z",
-                'url': "https://www.youtube.com/watch?v=sample_arch_03",
-                'source_type': 'COMPETITOR_CHANNEL',
-                'view_count': 31000,
-                'relevance_score': 0.82,
+                'title': f"{query} Crash Course (Zero Cost Guide)",
+                'channel_title': "Community Open Source (Simulated)",
+                'published_at': None,
+                'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
+                'source_type': 'HEURISTIC_ESTIMATION',
+                'view_count': 0, # Truthful: view count is unknown without API access
+                'relevance_score': 0.80,
+                'is_real_data': False,
             }
         ]
-
+        return {
+            'data_origin': 'HEURISTIC_ESTIMATION',
+            'is_real_data': False,
+            'query': query,
+            'items': synthetic_seeds,
+            'error': 'API_KEY_UNCONFIGURED',
+            'warning': 'YOUTUBE_API_KEY is not configured. Live YouTube search volume and views are UNAVAILABLE. Displayed sources are synthetic local seeds for workflow testing.',
+        }
