@@ -47,3 +47,4 @@ export default function ApprovalBanner({ pendingCount = 0 }: ApprovalBannerProps
     </div>
   );
 }
+

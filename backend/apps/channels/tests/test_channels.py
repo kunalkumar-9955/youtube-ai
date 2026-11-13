@@ -1,15 +1,26 @@
 import pytest
 from django.urls import reverse
+from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 from rest_framework import status
-from apps.accounts.models import Organization
+from apps.accounts.models import Organization, Membership
 from apps.channels.models import YouTubeChannel
+
+User = get_user_model()
 
 @pytest.mark.django_db
 class TestChannelEndpoints:
     def setup_method(self):
         self.client = APIClient()
+        self.user = User.objects.create_user(username='channelowner', password='password123')
         self.organization = Organization.objects.create(name='Tech Creators Studio')
+        Membership.objects.create(
+            user=self.user,
+            organization=self.organization,
+            role='OWNER',
+            can_approve_videos=True
+        )
+        self.client.force_authenticate(user=self.user)
 
     def test_create_and_retrieve_channel(self):
         url = reverse('channel_list_create')
@@ -19,7 +30,6 @@ class TestChannelEndpoints:
             'title': 'AI Automation Daily',
             'handle': '@aiautomation',
             'description': 'Daily AI workflow breakdowns',
-            'human_approval_required': True
         }
 
         # POST create
@@ -44,3 +54,9 @@ class TestChannelEndpoints:
             title='Default Safe Channel'
         )
         assert channel.human_approval_required is True
+
+    def test_unauthenticated_channel_access_blocked(self):
+        self.client.force_authenticate(user=None)
+        url = reverse('channel_list_create')
+        res = self.client.get(url)
+        assert res.status_code == status.HTTP_401_UNAUTHORIZED

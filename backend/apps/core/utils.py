@@ -51,3 +51,4 @@ def custom_exception_handler(exc, context):
         response = Response(custom_data, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     return response
+

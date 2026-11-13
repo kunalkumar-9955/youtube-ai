@@ -30,3 +30,4 @@ class TestCoreEndpoints:
         assert data['status'] == 'success'
         assert 'total_channels' in data['summary']
         assert data['summary']['human_approval_enforced'] is True
+

@@ -89,3 +89,4 @@ To comply with platform safety and YouTube Community Guidelines, TubePilot AI en
 1. **Zero Secret Storage in Code**: All API keys, database credentials, and secret salts are injected exclusively via environment variables using `django-environ` / `python-dotenv`.
 2. **CORS & CSRF**: Granular origin filtering (`http://localhost:3000`).
 3. **Least Privilege**: Database user permissions and JWT token expirations are strictly configured.
+

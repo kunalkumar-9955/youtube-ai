@@ -12,3 +12,4 @@
     "test:all": "powershell -ExecutionPolicy Bypass -File ./scripts/test-all.ps1"
   }
 }
+

@@ -8,3 +8,4 @@ if (Test-Path $pgDataDir) {
 } else {
     Write-Host "[PostgreSQL] No local cluster directory found."
 }
+

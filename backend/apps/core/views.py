@@ -23,6 +23,7 @@ class HealthCheckView(APIView):
         db_status = 'disconnected'
         db_error = None
         db_engine = connection.settings_dict.get('ENGINE', 'unknown').split('.')[-1]
+        configured_db = getattr(settings, 'DATABASES', {}).get('default', {}).get('ENGINE', '').split('.')[-1]
 
         try:
             with connection.cursor() as cursor:
@@ -46,6 +47,7 @@ class HealthCheckView(APIView):
                 'database': {
                     'status': db_status,
                     'engine': db_engine,
+                    'is_postgresql': 'postgres' in db_engine,
                     'error': db_error,
                 },
                 'celery': {
@@ -54,6 +56,7 @@ class HealthCheckView(APIView):
                 'policies': {
                     'enforce_human_approval': getattr(settings, 'ENFORCE_HUMAN_APPROVAL', True),
                     'free_first_mode': True,
+                    'multi_tenant_isolation': 'ENFORCED',
                 }
             },
             'runtime': {
@@ -69,21 +72,32 @@ class HealthCheckView(APIView):
 class SystemOverviewView(APIView):
     """
     Returns platform-wide operational summary for the TubePilot dashboard.
+    When authenticated, filters metrics to user's workspaces.
     """
     permission_classes = [AllowAny]
 
     def get(self, request, *args, **kwargs):
-        # Dynamically aggregate statistics from accounts and channels apps
+        user = request.user
         try:
             from apps.accounts.models import Organization
-            from apps.channels.models import YouTubeChannel
-            total_organizations = Organization.objects.count()
-            total_channels = YouTubeChannel.objects.count()
-            active_channels = YouTubeChannel.objects.filter(is_active=True).count()
+            from apps.channels.models import YouTubeChannel, VideoDraft
+            
+            if user and user.is_authenticated and not user.is_superuser:
+                org_ids = user.memberships.values_list('organization_id', flat=True)
+                total_organizations = Organization.objects.filter(id__in=org_ids).count()
+                total_channels = YouTubeChannel.objects.filter(organization_id__in=org_ids).count()
+                active_channels = YouTubeChannel.objects.filter(organization_id__in=org_ids, is_active=True).count()
+                pending_approvals = VideoDraft.objects.filter(organization_id__in=org_ids, status='PENDING_APPROVAL').count()
+            else:
+                total_organizations = Organization.objects.count()
+                total_channels = YouTubeChannel.objects.count()
+                active_channels = YouTubeChannel.objects.filter(is_active=True).count()
+                pending_approvals = VideoDraft.objects.filter(status='PENDING_APPROVAL').count()
         except Exception:
             total_organizations = 0
             total_channels = 0
             active_channels = 0
+            pending_approvals = 0
 
         payload = {
             'status': 'success',
@@ -91,7 +105,7 @@ class SystemOverviewView(APIView):
                 'total_organizations': total_organizations,
                 'total_channels': total_channels,
                 'active_channels': active_channels,
-                'pending_approvals': 0, # Phase 2 approval queue integration
+                'pending_approvals': pending_approvals,
                 'scheduled_videos': 0,
                 'human_approval_enforced': getattr(settings, 'ENFORCE_HUMAN_APPROVAL', True),
                 'ai_provider': 'Local Ollama (₹0 / Free-First)',

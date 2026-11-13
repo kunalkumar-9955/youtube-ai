@@ -145,7 +145,13 @@ REST_FRAMEWORK = {
 }
 
 # CORS Configuration
-CORS_ALLOWED_ORIGINS = env('CORS_ALLOWED_ORIGINS')
+cors_origins = env('CORS_ALLOWED_ORIGINS')
+if isinstance(cors_origins, str):
+    CORS_ALLOWED_ORIGINS = [origin.strip() for origin in cors_origins.split(',') if origin.strip()]
+elif isinstance(cors_origins, list):
+    CORS_ALLOWED_ORIGINS = cors_origins
+else:
+    CORS_ALLOWED_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000']
 CORS_ALLOW_CREDENTIALS = True
 
 # Celery Configuration

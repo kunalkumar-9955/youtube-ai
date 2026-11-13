@@ -12,10 +12,40 @@ class TimeStampedModel(models.Model):
         abstract = True
         ordering = ['-created_at']
 
+
+class TenantQuerySet(models.QuerySet):
+    """
+    Enforces tenant-scoped database operations.
+    """
+    def for_organization(self, organization):
+        if not organization:
+            return self.none()
+        return self.filter(organization=organization)
+
+    def for_user(self, user):
+        if not user or not user.is_authenticated:
+            return self.none()
+        if user.is_superuser:
+            return self.all()
+        org_ids = user.memberships.values_list('organization_id', flat=True)
+        return self.filter(organization_id__in=org_ids)
+
+
+class TenantManager(models.Manager):
+    def get_queryset(self):
+        return TenantQuerySet(self.model, using=self._db)
+
+    def for_organization(self, organization):
+        return self.get_queryset().for_organization(organization)
+
+    def for_user(self, user):
+        return self.get_queryset().for_user(user)
+
+
 class BaseTenantModel(TimeStampedModel):
     """
     Abstract model establishing tenant isolation across all domain models.
-    Every entity belongs to an Organization.
+    Every entity belongs to an Organization and is filtered via TenantManager.
     """
     organization = models.ForeignKey(
         'accounts.Organization',
@@ -24,9 +54,12 @@ class BaseTenantModel(TimeStampedModel):
         db_index=True,
     )
 
+    objects = TenantManager()
+
     class Meta:
         abstract = True
         ordering = ['-created_at']
+
 
 class AuditLog(TimeStampedModel):
     """
@@ -38,6 +71,7 @@ class AuditLog(TimeStampedModel):
         ('DELETE', 'Deleted'),
         ('APPROVE', 'Approved Publication'),
         ('REJECT', 'Rejected Draft'),
+        ('INVALIDATE', 'Invalidated Due to Content Modification'),
         ('EXECUTE', 'AI Execution'),
     ]
 

@@ -76,3 +76,9 @@ storage/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+
+# Database Backups
+backups/
+*.sql
+*.dump

@@ -17,3 +17,4 @@ class MembershipSerializer(serializers.ModelSerializer):
         model = Membership
         fields = ['id', 'user', 'username', 'organization', 'organization_name', 'role', 'can_approve_videos', 'created_at']
         read_only_fields = ['id', 'created_at']
+

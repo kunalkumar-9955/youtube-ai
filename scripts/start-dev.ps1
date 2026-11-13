@@ -25,3 +25,4 @@ try {
     Stop-Process -Id $backendProcess.Id -ErrorAction SilentlyContinue
     Stop-Process -Id $frontendProcess.Id -ErrorAction SilentlyContinue
 }
+

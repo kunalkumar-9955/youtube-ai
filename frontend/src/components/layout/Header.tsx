@@ -56,3 +56,4 @@ export default function Header({ isBackendHealthy, onRefresh }: HeaderProps) {
     </header>
   );
 }
+

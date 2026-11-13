@@ -15,3 +15,4 @@ Write-Host "[PostgreSQL] Starting PostgreSQL 18 server on port 5432..." -Foregro
 
 Start-Sleep -Seconds 2
 & $pgCtl -D $pgDataDir status
+

@@ -19,3 +19,4 @@ New-Item -ItemType Directory -Force -Path $pgDataDir | Out-Null
 & $pgInitDb -U postgres -A trust -D $pgDataDir
 
 Write-Host "[PostgreSQL] Cluster initialized successfully with trust auth." -ForegroundColor Green
+
