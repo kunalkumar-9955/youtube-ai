@@ -1,0 +1,21 @@
+"""TubePilot URL Configuration."""
+from django.contrib import admin
+from django.urls import path, include
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+from apps.core.views import HealthCheckView, SystemOverviewView
+
+urlpatterns = [
+    path('admin/', admin.site.urls),
+    
+    # API v1 Health & Metrics
+    path('api/v1/health/', HealthCheckView.as_view(), name='health_check'),
+    path('api/v1/overview/', SystemOverviewView.as_view(), name='system_overview'),
+    
+    # Auth & Tokens
+    path('api/v1/auth/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
+    path('api/v1/auth/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    
+    # Domain Resources
+    path('api/v1/accounts/', include('apps.accounts.urls')),
+    path('api/v1/channels/', include('apps.channels.urls')),
+]

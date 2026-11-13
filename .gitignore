@@ -1,0 +1,78 @@
+# Environment & Secrets (NEVER COMMIT)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.cert
+*.p12
+secrets/
+
+# Database files & local clusters
+*.sqlite3
+*.sqlite3-journal
+.data/
+data/
+pgdata/
+
+# Python & Django
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+.coverage
+htmlcov/
+static_collected/
+staticfiles/
+media/
+backend/media/
+backend/static_collected/
+
+# Node & Next.js
+node_modules/
+.next/
+out/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+frontend/.next/
+frontend/out/
+frontend/node_modules/
+
+# Logs & Temporary files
+logs/
+*.log
+*.tmp
+scratch/
+
+# Generated Media (AI video/audio/image outputs)
+generated_assets/
+storage/
+
+# Operating System files
+.DS_Store
+Thumbs.db
+desktop.ini

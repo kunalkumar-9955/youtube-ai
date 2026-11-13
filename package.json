@@ -1,0 +1,14 @@
+{
+  "name": "tubepilot-ai-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TubePilot AI — Autonomous YouTube Management SaaS",
+  "scripts": {
+    "dev": "powershell -ExecutionPolicy Bypass -File ./scripts/start-dev.ps1",
+    "dev:frontend": "pnpm --filter tubepilot-frontend dev",
+    "dev:backend": "powershell -Command \"Set-Location backend; python manage.py runserver 127.0.0.1:8000\"",
+    "build:frontend": "pnpm --filter tubepilot-frontend build",
+    "test:backend": "powershell -Command \"Set-Location backend; pytest\"",
+    "test:all": "powershell -ExecutionPolicy Bypass -File ./scripts/test-all.ps1"
+  }
+}
