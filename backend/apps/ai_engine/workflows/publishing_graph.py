@@ -205,3 +205,4 @@ def build_publishing_workflow() -> StateGraph:
     workflow.add_edge("publishing_readiness", END)
 
     return workflow.compile()
+

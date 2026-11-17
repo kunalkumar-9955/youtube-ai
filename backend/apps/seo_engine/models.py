@@ -82,3 +82,4 @@ class CompetitorAnalysis(BaseTenantModel):
 
     def __str__(self):
         return f"Competitor: {self.video_title[:40]} ({self.competitor_channel_name})"
+

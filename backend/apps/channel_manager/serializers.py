@@ -46,3 +46,4 @@ class OAuthCallbackInputSerializer(serializers.Serializer):
     code = serializers.CharField()
     state = serializers.CharField()
     redirect_uri = serializers.URLField()
+

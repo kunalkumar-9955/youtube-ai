@@ -34,3 +34,4 @@ class PublishingReadinessOutput(BaseModel):
         description="MANDATORY: Always False unless explicit affirmative human authorization is recorded"
     )
     checklist_items: List[Dict[str, Any]] = Field(description="Pre-flight checklist item pass/fail statuses")
+

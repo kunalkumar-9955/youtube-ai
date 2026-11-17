@@ -72,3 +72,4 @@ class TagsHashtagsGenerator:
                 unique_hashtags.append(h)
 
         return final_tags, unique_hashtags[:5]
+

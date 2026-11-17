@@ -120,3 +120,4 @@ class CompetitorResearchService:
             "data_origin": data_origin,
             "is_real_api_data": is_real_api_data
         }
+

@@ -89,3 +89,4 @@ class UploadDraftInputSerializer(serializers.Serializer):
 class KillSwitchInputSerializer(serializers.Serializer):
     draft_id = serializers.UUIDField()
     reason = serializers.CharField(default='Manual emergency stop')
+

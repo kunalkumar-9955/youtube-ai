@@ -164,3 +164,4 @@ class TestSEOEngine:
         }, format='json')
         assert comp_res.status_code == 200
         assert comp_res.data['video_id'] == 'dQw4w9WgXcQ'
+

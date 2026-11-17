@@ -49,3 +49,4 @@ def test_publishing_readiness_graph_execution():
     readiness2 = out2['publishing_readiness']
     assert readiness2['human_approval_status'] == 'APPROVED'
     assert readiness2['can_public_publish'] is True
+

@@ -38,3 +38,4 @@ class GenerateSEOPackageInputSerializer(serializers.Serializer):
 class CompetitorSearchInputSerializer(serializers.Serializer):
     url_or_id = serializers.CharField(max_length=512)
     channel_id = serializers.UUIDField(required=False, allow_null=True)
+

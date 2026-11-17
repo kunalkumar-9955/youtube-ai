@@ -28,3 +28,4 @@ def collect_channel_analytics_task(self, channel_id: str, date_range: str = '28D
     except Exception as exc:
         logger.exception("Error collecting analytics for channel %s: %s", channel_id, exc)
         raise self.retry(exc=exc)
+

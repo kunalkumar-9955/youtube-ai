@@ -228,3 +228,4 @@ class YouTubeUploadEngine:
                     session.save()
         except Exception:
             pass
+

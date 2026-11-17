@@ -189,3 +189,4 @@ class YouTubeOAuthService:
         if not token:
             return self.refresh_access_token(connection)
         return token
+

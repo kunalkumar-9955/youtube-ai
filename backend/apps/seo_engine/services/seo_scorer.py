@@ -165,3 +165,4 @@ class SEOQualityScorer:
             "suggestions": suggestions,
             "disclaimer": "TubePilot AI internal quality metric. Does not represent or guarantee YouTube algorithm ranking."
         }
+

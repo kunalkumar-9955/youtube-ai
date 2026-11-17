@@ -104,3 +104,4 @@ class ChannelSyncService:
             'is_live_sync': is_live,
             'snapshot_id': snapshot.id
         }
+

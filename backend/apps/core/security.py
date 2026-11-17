@@ -48,3 +48,4 @@ def decrypt_token(encrypted_token: Optional[str]) -> Optional[str]:
         return decrypted_bytes.decode('utf-8')
     except InvalidToken:
         raise ValueError("Invalid or tampered ciphertext: failed to decrypt token.")
+

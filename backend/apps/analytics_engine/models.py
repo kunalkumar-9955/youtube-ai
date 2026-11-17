@@ -83,3 +83,4 @@ class AnalyticsMetric(BaseTenantModel):
 
     def __str__(self):
         return f"{self.channel.title} | {self.metric_name} = {self.metric_value} on {self.metric_date}"
+

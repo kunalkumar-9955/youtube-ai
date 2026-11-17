@@ -36,3 +36,4 @@ def generate_seo_metadata_task(self, draft_id: str, topic: str, language: str = 
     except Exception as exc:
         logger.exception("Error generating SEO for draft %s: %s", draft_id, exc)
         raise self.retry(exc=exc)
+

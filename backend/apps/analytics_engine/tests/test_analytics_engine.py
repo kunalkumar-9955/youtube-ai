@@ -95,3 +95,4 @@ class TestAnalyticsEngine:
         }, format='json')
         assert ai_res.status_code == 200
         assert 'recommendations' in ai_res.data
+

@@ -69,3 +69,4 @@ class DescriptionGenerator:
         ])
 
         return "\n".join(description_parts)
+

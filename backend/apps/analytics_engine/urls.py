@@ -10,3 +10,4 @@ urlpatterns = [
     path('dashboard/', AnalyticsDashboardView.as_view(), name='analytics-dashboard'),
     path('insights/', AIAnalyticsInsightsView.as_view(), name='analytics-ai-insights'),
 ]
+

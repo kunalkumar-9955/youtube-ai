@@ -4,3 +4,4 @@ class AnalyticsEngineConfig(AppConfig):
     default_auto_field = 'django.db.models.BigAutoField'
     name = 'apps.analytics_engine'
     verbose_name = 'TubePilot Analytics Engine'
+

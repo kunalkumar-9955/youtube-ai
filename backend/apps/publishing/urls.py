@@ -16,3 +16,4 @@ urlpatterns = [
     path('status/', PublishingStatusView.as_view(), name='publishing-status'),
     path('', include(router.urls)),
 ]
+

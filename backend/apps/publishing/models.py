@@ -214,3 +214,4 @@ class PublishingAuditLog(BaseTenantModel):
 
     def __str__(self):
         return f"[{self.event_type}] by {self.user} at {self.created_at}"
+

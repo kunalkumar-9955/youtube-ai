@@ -26,3 +26,4 @@ def sync_channel_metrics_task(self, channel_id: str):
     except Exception as exc:
         logger.exception("Error syncing channel %s: %s", channel_id, exc)
         raise self.retry(exc=exc)
+

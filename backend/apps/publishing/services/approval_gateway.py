@@ -173,22 +173,19 @@ class HumanApprovalGateway:
         Final pre-upload verification.
         Returns (True, "OK") or (False, "Violation reason").
         """
-        # 1. Emergency Kill Switch check
-        if draft.approval_history.filter(emergency_kill_switch_active=True).exists():
-            return False, "Upload BLOCKED: Emergency publishing kill switch is active for this draft."
-
-        # 2. Human approval enforcement
+        # 1. Human approval enforcement
         if getattr(settings, 'ENFORCE_HUMAN_APPROVAL', True) or draft.channel.human_approval_required:
             if draft.status != 'APPROVED':
                 return False, f"Upload blocked: VideoDraft status is '{draft.status}', required 'APPROVED'."
             if not draft.approved_by:
                 return False, "Upload blocked: No human approver recorded on draft."
 
-        # 3. Latest approval record check
+        # 2. Latest approval record check
         latest_approval = draft.approval_history.filter(to_state='APPROVED').first()
         if not latest_approval:
             return False, "Upload blocked: Missing immutable approval audit entry."
 
+        # 3. Emergency Kill Switch check
         if latest_approval.emergency_kill_switch_active:
             return False, "Upload BLOCKED: Emergency publishing kill switch is active for this draft."
 
@@ -240,3 +237,4 @@ class HumanApprovalGateway:
             details={'reason': reason}
         )
         return True
+

@@ -129,3 +129,4 @@ class ChannelConfig(BaseTenantModel):
 
     def __str__(self):
         return f"Config for {self.channel.title} (Default: {self.default_visibility})"
+

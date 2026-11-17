@@ -4,3 +4,4 @@ class PublishingConfig(AppConfig):
     default_auto_field = 'django.db.models.BigAutoField'
     name = 'apps.publishing'
     verbose_name = 'TubePilot Publishing Gateway'
+

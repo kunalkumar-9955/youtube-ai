@@ -30,3 +30,4 @@ class QueryAnalyticsInputSerializer(serializers.Serializer):
     date_range = serializers.ChoiceField(choices=['7D', '28D', '90D', 'CUSTOM'], default='28D')
     start_date = serializers.DateField(required=False, allow_null=True)
     end_date = serializers.DateField(required=False, allow_null=True)
+

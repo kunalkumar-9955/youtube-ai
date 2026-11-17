@@ -10,3 +10,4 @@ urlpatterns = [
     path('competitors/analyze/', CompetitorResearchView.as_view(), name='competitor-analyze'),
     path('', include(router.urls)),
 ]
+

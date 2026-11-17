@@ -22,3 +22,4 @@ urlpatterns = [
     path('channels/<uuid:channel_id>/snapshots/', ChannelSnapshotsView.as_view(), name='channel-snapshots'),
     path('', include(router.urls)),
 ]
+

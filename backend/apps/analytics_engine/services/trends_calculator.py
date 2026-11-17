@@ -76,3 +76,4 @@ class AnalyticsTrendsCalculator:
             "data_origin": current_snapshot.source_api,
             "is_synthetic": current_snapshot.is_synthetic
         }
+

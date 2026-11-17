@@ -131,3 +131,4 @@ class YouTubeAnalyticsCollector:
             curr += timedelta(days=step)
 
         return snapshot
+

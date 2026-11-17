@@ -68,3 +68,4 @@ def execute_scheduled_upload_task(self, schedule_id: str):
             schedule.cancellation_reason = f"Execution error: {str(exc)}"
             schedule.save()
         raise self.retry(exc=exc)
+

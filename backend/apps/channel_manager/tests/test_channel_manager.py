@@ -98,3 +98,4 @@ class TestChannelManager:
         snap_res = client.get(f'/api/v1/channel-manager/channels/{channel.id}/snapshots/')
         assert snap_res.status_code == 200
         assert len(snap_res.data) >= 1
+
