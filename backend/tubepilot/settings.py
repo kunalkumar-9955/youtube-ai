@@ -54,6 +54,10 @@ INSTALLED_APPS = [
     'apps.ai_engine.apps.AIEngineConfig',
     'apps.research.apps.ResearchConfig',
     'apps.media_engine.apps.MediaEngineConfig',
+    'apps.seo_engine.apps.SeoEngineConfig',
+    'apps.channel_manager.apps.ChannelManagerConfig',
+    'apps.analytics_engine.apps.AnalyticsEngineConfig',
+    'apps.publishing.apps.PublishingConfig',
 ]
 
 MIDDLEWARE = [

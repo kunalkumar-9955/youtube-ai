@@ -52,3 +52,15 @@ def custom_exception_handler(exc, context):
 
     return response
 
+
+
+def get_request_organization(request):
+    """
+    Safely resolves the active tenant Organization for the current request.
+    """
+    org = getattr(request, 'organization', None)
+    if not org and hasattr(request, 'user') and request.user and request.user.is_authenticated:
+        membership = request.user.memberships.select_related('organization').first()
+        if membership:
+            org = membership.organization
+    return org

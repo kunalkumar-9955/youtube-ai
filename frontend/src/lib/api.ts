@@ -396,3 +396,233 @@ export async function getMediaAssets(draftId?: string, assetType?: string): Prom
 
 
 
+
+// ==========================================
+// Phase 4: SEO, Analytics & Publishing APIs
+// ==========================================
+
+export async function getSEOStatus(): Promise<any> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/seo/status/`, { cache: 'no-store' });
+    if (!res.ok) return { status: 'offline' };
+    return await res.json();
+  } catch {
+    return { status: 'offline' };
+  }
+}
+
+export async function generateSEOPackage(params: {
+  topic: string;
+  script_summary?: string;
+  language?: string;
+  video_format?: string;
+  channel_name?: string;
+  category?: string;
+  draft_id?: string;
+}): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/seo/analyses/`, {
+    method: 'POST',
+    body: JSON.stringify(params),
+  }, 20000);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || err.error || 'SEO generation failed');
+  }
+  return await res.json();
+}
+
+export async function analyzeCompetitor(urlOrId: string, channelId?: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/seo/competitors/analyze/`, {
+    method: 'POST',
+    body: JSON.stringify({ url_or_id: urlOrId, channel_id: channelId }),
+  }, 10000);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || err.error || 'Competitor analysis failed');
+  }
+  return await res.json();
+}
+
+export async function getOAuthStatus(): Promise<any> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/channel-manager/status/`, { cache: 'no-store' });
+    if (!res.ok) return { status: 'offline', oauth_configured: false };
+    return await res.json();
+  } catch {
+    return { status: 'offline', oauth_configured: false };
+  }
+}
+
+export async function initOAuth(channelId: string, redirectUri: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/channel-manager/oauth/init/`, {
+    method: 'POST',
+    body: JSON.stringify({ channel_id: channelId, redirect_uri: redirectUri }),
+  }, 8000);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || err.action_required || 'OAuth initialization failed');
+  }
+  return await res.json();
+}
+
+export async function disconnectOAuth(channelId: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/channel-manager/channels/${channelId}/disconnect/`, {
+    method: 'POST',
+  });
+  return await res.json();
+}
+
+export async function syncChannel(channelId: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/channel-manager/channels/${channelId}/sync/`, {
+    method: 'POST',
+  }, 12000);
+  if (!res.ok) throw new Error('Channel sync failed');
+  return await res.json();
+}
+
+export async function getChannelSnapshots(channelId: string): Promise<any[]> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/channel-manager/channels/${channelId}/snapshots/`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    return await res.json();
+  } catch {
+    return [];
+  }
+}
+
+export async function getAnalyticsDashboard(channelId: string, dateRange = '28D', startDate?: string, endDate?: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/analytics/dashboard/`, {
+    method: 'POST',
+    body: JSON.stringify({
+      channel_id: channelId,
+      date_range: dateRange,
+      start_date: startDate,
+      end_date: endDate,
+    }),
+  }, 12000);
+  if (!res.ok) throw new Error('Failed to fetch analytics dashboard');
+  return await res.json();
+}
+
+export async function getAIAnalyticsInsights(channelId: string, dateRange = '28D'): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/analytics/insights/`, {
+    method: 'POST',
+    body: JSON.stringify({ channel_id: channelId, date_range: dateRange }),
+  }, 15000);
+  if (!res.ok) throw new Error('Failed to generate AI analytics insights');
+  return await res.json();
+}
+
+export async function getCalendarMonthView(year?: number, month?: number, tz = 'UTC'): Promise<any[]> {
+  try {
+    let url = `${API_BASE}/publishing/calendar/month-view/?tz=${encodeURIComponent(tz)}`;
+    if (year) url += `&year=${year}`;
+    if (month) url += `&month=${month}`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    return await res.json();
+  } catch {
+    return [];
+  }
+}
+
+export async function scheduleDraft(params: {
+  draft_id: string;
+  scheduled_time_utc: string;
+  user_timezone?: string;
+  visibility?: string;
+}): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/publishing/calendar/schedule/`, {
+    method: 'POST',
+    body: JSON.stringify(params),
+  }, 10000);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Scheduling failed');
+  }
+  return await res.json();
+}
+
+export async function getPublishingStatus(): Promise<any> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/publishing/status/`, { cache: 'no-store' });
+    if (!res.ok) return { status: 'offline' };
+    return await res.json();
+  } catch {
+    return { status: 'offline' };
+  }
+}
+
+export async function approveDraft(params: {
+  draft_id: string;
+  script_version?: number;
+  video_path?: string;
+  is_public_authorized?: boolean;
+  notes?: string;
+}): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/publishing/approvals/approve/`, {
+    method: 'POST',
+    body: JSON.stringify(params),
+  }, 10000);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Approval failed');
+  }
+  return await res.json();
+}
+
+export async function rejectDraft(draftId: string, reason = ''): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/publishing/approvals/reject/`, {
+    method: 'POST',
+    body: JSON.stringify({ draft_id: draftId, reason }),
+  }, 8000);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Rejection failed');
+  }
+  return await res.json();
+}
+
+export async function triggerKillSwitch(draftId: string, reason = 'Emergency stop'): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/publishing/approvals/kill-switch/`, {
+    method: 'POST',
+    body: JSON.stringify({ draft_id: draftId, reason }),
+  }, 8000);
+  if (!res.ok) throw new Error('Failed to activate kill switch');
+  return await res.json();
+}
+
+export async function preFlightUploadCheck(draftId: string, visibility = 'PRIVATE'): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/publishing/uploads/pre-flight/`, {
+    method: 'POST',
+    body: JSON.stringify({ draft_id: draftId, visibility }),
+  }, 8000);
+  return await res.json();
+}
+
+export async function executeUpload(params: {
+  draft_id: string;
+  visibility?: string;
+  thumbnail_path?: string;
+}): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/publishing/uploads/execute/`, {
+    method: 'POST',
+    body: JSON.stringify(params),
+  }, 25000);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Upload failed');
+  }
+  return await res.json();
+}
+
+export async function getUploadHistory(): Promise<any[]> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/publishing/uploads/`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}

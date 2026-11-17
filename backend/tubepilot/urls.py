@@ -20,6 +20,10 @@ urlpatterns = [
     path('api/v1/channels/', include('apps.channels.urls')),
     path('api/v1/research/', include('apps.research.urls')),
     path('api/v1/media/', include('apps.media_engine.urls')),
+    path('api/v1/seo/', include('apps.seo_engine.urls')),
+    path('api/v1/channel-manager/', include('apps.channel_manager.urls')),
+    path('api/v1/analytics/', include('apps.analytics_engine.urls')),
+    path('api/v1/publishing/', include('apps.publishing.urls')),
 ]
 
 from django.conf import settings

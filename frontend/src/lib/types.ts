@@ -230,3 +230,238 @@ export interface MediaAsset {
 }
 
 
+
+// ==========================================
+// Phase 4: SEO, Analytics & Publishing Types
+// ==========================================
+
+export interface TitleSuggestion {
+  title: string;
+  char_count: number;
+  main_keyword: string;
+  intent: string;
+  rationale: string;
+  warnings: string[];
+  is_valid_length: boolean;
+}
+
+export interface SEOPackage {
+  id?: string | null;
+  topic: string;
+  language: string;
+  video_format: string;
+  title_suggestions: TitleSuggestion[];
+  selected_title: string;
+  description: string;
+  tags: string[];
+  hashtags: string[];
+  seo_score: number;
+  rating: string;
+  score_breakdown: {
+    title_score?: { score: number; max: number; reason: string };
+    description_score?: { score: number; max: number; reason: string };
+    keyword_alignment_score?: { score: number; max: number; reason: string };
+    tag_score?: { score: number; max: number; reason: string };
+    readability_score?: { score: number; max: number; reason: string };
+  };
+  suggestions: string[];
+  disclaimer: string;
+}
+
+export interface CompetitorBenchmark {
+  id: string;
+  video_id: string;
+  video_url: string;
+  video_title: string;
+  video_description: string;
+  competitor_channel_id: string;
+  competitor_channel_name: string;
+  view_count: number;
+  category: string;
+  insights: {
+    title_length?: number;
+    title_word_count?: number;
+    has_chapters_in_description?: boolean;
+    has_external_links?: boolean;
+    tag_count?: number;
+    views?: number;
+  };
+  data_origin: string;
+}
+
+export interface SEOStatus {
+  status: string;
+  supported_languages: string[];
+  supported_formats: string[];
+  scoring_engine: string;
+  youtube_api_status: string;
+  free_first_guarantee: boolean;
+}
+
+export interface OAuthStatus {
+  status: string;
+  oauth_configured: boolean;
+  reason: string | null;
+  supported_scopes: string[];
+  token_encryption: string;
+  safety_policy: string;
+}
+
+export interface ChannelConfig {
+  id: string;
+  channel: string;
+  target_audience: string;
+  preferred_language: string;
+  content_categories: string[];
+  brand_identity: string;
+  default_visibility: 'PRIVATE' | 'UNLISTED' | 'PUBLIC';
+  default_video_format: 'LONG_FORM' | 'SHORTS';
+}
+
+export interface ChannelSnapshot {
+  id: string;
+  channel: string;
+  subscriber_count: number;
+  view_count: number;
+  video_count: number;
+  snapshot_date: string;
+  raw_statistics: Record<string, any>;
+  created_at: string;
+}
+
+export interface AnalyticsSnapshot {
+  id: string;
+  channel: string;
+  date_range: string;
+  start_date: string;
+  end_date: string;
+  total_views: number;
+  estimated_minutes_watched: number;
+  average_view_duration_seconds: number;
+  average_view_percentage: number;
+  subscribers_gained: number;
+  subscribers_lost: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  impressions: number;
+  impressions_ctr: number;
+  traffic_sources: Record<string, number>;
+  geography: Record<string, number>;
+  device_types: Record<string, number>;
+  source_api: string;
+  is_synthetic: boolean;
+}
+
+export interface AnalyticsMetric {
+  id: string;
+  channel: string;
+  metric_date: string;
+  metric_name: string;
+  metric_value: number;
+  source_api: string;
+}
+
+export interface AnalyticsTrends {
+  period: string;
+  start_date: string;
+  end_date: string;
+  metrics: {
+    views: { current: number; previous: number; growth_percentage: number; direction: 'UP' | 'DOWN' };
+    watch_time_minutes: { current: number; previous: number; growth_percentage: number; direction: 'UP' | 'DOWN' };
+    net_subscribers: { current: number; previous: number; growth_percentage: number; direction: 'UP' | 'DOWN' };
+    avg_view_duration_seconds: { current: number; previous: number; growth_percentage: number; direction: 'UP' | 'DOWN' };
+  };
+  traffic_breakdown: Record<string, number>;
+  device_breakdown: Record<string, number>;
+  geo_breakdown: Record<string, number>;
+  data_origin: string;
+  is_synthetic: boolean;
+}
+
+export interface AnalyticsDashboardData {
+  snapshot: AnalyticsSnapshot;
+  trends: AnalyticsTrends;
+  daily_chart: AnalyticsMetric[];
+}
+
+export interface AIAnalyticsInsights {
+  channel: string;
+  period: string;
+  summary: string;
+  recommendations: Array<{
+    type: string;
+    finding: string;
+    evidence: string;
+    action: string;
+  }>;
+  suggested_topics: Array<{
+    topic: string;
+    intent: string;
+    rationale: string;
+  }>;
+  ai_raw_analysis: string;
+  disclaimer: string;
+}
+
+export interface CalendarItem {
+  schedule_id: string;
+  draft_id: string;
+  title: string;
+  channel_title: string;
+  scheduled_time_utc: string;
+  local_time: string;
+  date: string;
+  time: string;
+  visibility: 'PRIVATE' | 'UNLISTED' | 'PUBLIC';
+  status: 'SCHEDULED' | 'IN_PROGRESS' | 'CANCELLED' | 'COMPLETED' | 'FAILED';
+  draft_status: string;
+  is_approved: boolean;
+  user_timezone: string;
+}
+
+export interface PublishingApproval {
+  id: string;
+  draft: string;
+  draft_title: string;
+  approver: number | null;
+  approver_username?: string;
+  from_state: string;
+  to_state: string;
+  video_binary_hash: string;
+  metadata_hash: string;
+  script_version?: number | null;
+  is_public_authorized: boolean;
+  emergency_kill_switch_active: boolean;
+  notes: string;
+  created_at: string;
+}
+
+export interface UploadSession {
+  id: string;
+  draft: string;
+  draft_title: string;
+  channel: string;
+  channel_title: string;
+  youtube_video_id: string | null;
+  bytes_uploaded: number;
+  total_bytes: number;
+  visibility: 'PRIVATE' | 'UNLISTED' | 'PUBLIC';
+  status: 'INITIALIZED' | 'UPLOADING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+  retries_attempted: number;
+  error_message: string;
+  completed_at: string | null;
+  thumbnail_uploaded: boolean;
+  created_at: string;
+}
+
+export interface PublishingStatus {
+  status: string;
+  human_approval_mandatory: boolean;
+  anti_autonomous_upload_policy: string;
+  emergency_kill_switch_available: boolean;
+  supported_visibilities: string[];
+  default_visibility: string;
+  resumable_upload_supported: boolean;
+  sha256_binary_binding: boolean;
+}

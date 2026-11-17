@@ -15,7 +15,11 @@ import {
   Sparkles,
   ScrollText,
   History,
-  Clapperboard
+  Clapperboard,
+  Target,
+  BarChart3,
+  Calendar,
+  UploadCloud
 } from 'lucide-react';
 
 const navItems = [
@@ -25,6 +29,10 @@ const navItems = [
   { name: 'Topic Discovery', href: '/topics', icon: Sparkles },
   { name: 'Script Studio', href: '/scripts', icon: ScrollText },
   { name: 'Video Production', href: '/production', icon: Clapperboard, badge: 'FFmpeg' },
+  { name: 'SEO Studio', href: '/seo', icon: Target, badge: 'AI' },
+  { name: 'Channel Analytics', href: '/analytics', icon: BarChart3 },
+  { name: 'Content Calendar', href: '/calendar', icon: Calendar },
+  { name: 'Upload Gateway', href: '/publishing', icon: UploadCloud, badge: 'Safe' },
   { name: 'Agent History', href: '/history', icon: History },
   { name: 'Human Approvals', href: '/approvals', icon: ShieldCheck, badge: 'Required' },
   { name: 'YouTube Channels', href: '/channels', icon: Youtube },
