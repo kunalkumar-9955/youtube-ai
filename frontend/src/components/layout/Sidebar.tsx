@@ -14,7 +14,8 @@ import {
   Compass,
   Sparkles,
   ScrollText,
-  History
+  History,
+  Clapperboard
 } from 'lucide-react';
 
 const navItems = [
@@ -23,6 +24,7 @@ const navItems = [
   { name: 'Research Studio', href: '/research', icon: Compass },
   { name: 'Topic Discovery', href: '/topics', icon: Sparkles },
   { name: 'Script Studio', href: '/scripts', icon: ScrollText },
+  { name: 'Video Production', href: '/production', icon: Clapperboard, badge: 'FFmpeg' },
   { name: 'Agent History', href: '/history', icon: History },
   { name: 'Human Approvals', href: '/approvals', icon: ShieldCheck, badge: 'Required' },
   { name: 'YouTube Channels', href: '/channels', icon: Youtube },

@@ -19,4 +19,11 @@ urlpatterns = [
     path('api/v1/accounts/', include('apps.accounts.urls')),
     path('api/v1/channels/', include('apps.channels.urls')),
     path('api/v1/research/', include('apps.research.urls')),
+    path('api/v1/media/', include('apps.media_engine.urls')),
 ]
+
+from django.conf import settings
+from django.conf.urls.static import static
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+

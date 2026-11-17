@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     'apps.channels.apps.ChannelsConfig',
     'apps.ai_engine.apps.AIEngineConfig',
     'apps.research.apps.ResearchConfig',
+    'apps.media_engine.apps.MediaEngineConfig',
 ]
 
 MIDDLEWARE = [

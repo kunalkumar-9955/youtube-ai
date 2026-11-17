@@ -86,6 +86,9 @@ export interface VideoDraft {
   tags: string[];
   status: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'PUBLISHED';
   content_hash: string | null;
+  video_file_path?: string | null;
+  video_file_hash?: string | null;
+  approved_script_version?: number | null;
   approved_by: number | null;
   approver_username?: string;
   approved_at: string | null;
@@ -179,4 +182,51 @@ export interface ScriptVersion {
   call_to_action: string;
   created_at: string;
 }
+
+export interface VoiceOption {
+  id: string;
+  name: string;
+  gender: string;
+}
+
+export interface MediaEngineStatus {
+  status: string;
+  ffmpeg: {
+    available: boolean;
+    binary_path: string;
+    version: string;
+  };
+  audio_engine: {
+    provider: string;
+    languages_supported: string[];
+    voices: {
+      en: VoiceOption[];
+      hi: VoiceOption[];
+    };
+  };
+  image_engine: {
+    provider: string;
+    themes: string[];
+  };
+  policies: {
+    free_policy: string;
+    human_approval_enforced: boolean;
+  };
+}
+
+export interface MediaAsset {
+  id: string;
+  organization: string;
+  draft: string | null;
+  asset_type: 'AUDIO_TRACK' | 'THUMBNAIL' | 'SCENE_SLIDE' | 'FINAL_VIDEO';
+  title: string;
+  file_path: string;
+  file_hash: string;
+  duration_sec: number | null;
+  file_size_bytes: number;
+  resolution: string;
+  mime_type: string;
+  created_at: string;
+}
+
 
