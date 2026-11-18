@@ -19,7 +19,12 @@ import {
   Target,
   BarChart3,
   Calendar,
-  UploadCloud
+  UploadCloud,
+  MessageSquare,
+  Users,
+  Workflow,
+  Bot,
+  Bell
 } from 'lucide-react';
 
 const navItems = [
@@ -33,10 +38,14 @@ const navItems = [
   { name: 'Channel Analytics', href: '/analytics', icon: BarChart3 },
   { name: 'Content Calendar', href: '/calendar', icon: Calendar },
   { name: 'Upload Gateway', href: '/publishing', icon: UploadCloud, badge: 'Safe' },
-  { name: 'Agent History', href: '/history', icon: History },
+  { name: 'Community Manager', href: '/community', icon: MessageSquare, badge: 'AI' },
+  { name: 'Audience Intel', href: '/audience', icon: Users },
+  { name: 'Automations', href: '/automations', icon: Workflow, badge: 'Auto' },
+  { name: 'AI Agents', href: '/agents', icon: Bot, badge: 'Guard' },
+  { name: 'Notifications', href: '/notifications', icon: Bell },
   { name: 'Human Approvals', href: '/approvals', icon: ShieldCheck, badge: 'Required' },
   { name: 'YouTube Channels', href: '/channels', icon: Youtube },
-  { name: 'Tenants & Orgs', href: '/organizations', icon: Layers },
+  { name: 'Agent History', href: '/history', icon: History },
   { name: 'System Settings', href: '/settings', icon: Settings },
 ];
 

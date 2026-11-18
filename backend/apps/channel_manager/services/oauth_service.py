@@ -190,3 +190,20 @@ class YouTubeOAuthService:
             return self.refresh_access_token(connection)
         return token
 
+    def get_youtube_client(self, channel: YouTubeChannel):
+        """
+        Builds an authenticated Google API Client for YouTube Data API v3.
+        Returns None if connection is unconfigured or not connected.
+        """
+        connection = getattr(channel, 'oauth_connection', None)
+        if not connection or not connection.is_connected:
+            return None
+        try:
+            token = self.get_valid_access_token(connection)
+            from google.oauth2.credentials import Credentials
+            from googleapiclient.discovery import build
+            creds = Credentials(token)
+            return build('youtube', 'v3', credentials=creds)
+        except Exception:
+            return None
+

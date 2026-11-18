@@ -24,6 +24,11 @@ urlpatterns = [
     path('api/v1/channel-manager/', include('apps.channel_manager.urls')),
     path('api/v1/analytics/', include('apps.analytics_engine.urls')),
     path('api/v1/publishing/', include('apps.publishing.urls')),
+    path('api/v1/community/', include('apps.community_manager.urls')),
+    path('api/v1/audience/', include('apps.audience_intelligence.urls')),
+    path('api/v1/automations/', include('apps.automation_engine.urls')),
+    path('api/v1/notifications/', include('apps.notifications.urls')),
+    path('api/v1/agents/', include('apps.ai_engine.urls')),
 ]
 
 from django.conf import settings
