@@ -626,3 +626,241 @@ export async function getUploadHistory(): Promise<any[]> {
     return [];
   }
 }
+
+// ==========================================
+// Phase 5: Community, Audience & Automations
+// ==========================================
+
+export async function getCommunityComments(params?: {
+  channel_id?: string;
+  category?: string;
+  spam?: boolean;
+  search?: string;
+}): Promise<any[]> {
+  try {
+    let url = `${API_BASE}/community/comments/`;
+    const q: string[] = [];
+    if (params?.channel_id) q.push(`channel_id=${params.channel_id}`);
+    if (params?.category) q.push(`category=${params.category}`);
+    if (params?.spam) q.push(`spam=true`);
+    if (params?.search) q.push(`search=${encodeURIComponent(params.search)}`);
+    if (q.length > 0) url += `?${q.join('&')}`;
+
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function syncCommunityComments(channelId: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/community/comments/sync/`, {
+    method: 'POST',
+    body: JSON.stringify({ channel_id: channelId }),
+  }, 15000);
+  if (!res.ok) throw new Error('Comment sync failed');
+  return await res.json();
+}
+
+export async function classifyComment(commentId: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/community/comments/${commentId}/classify/`, {
+    method: 'POST',
+  }, 10000);
+  if (!res.ok) throw new Error('Comment classification failed');
+  return await res.json();
+}
+
+export async function generateCommentReplies(commentId: string): Promise<any[]> {
+  const res = await fetchWithTimeout(`${API_BASE}/community/comments/${commentId}/generate-replies/`, {
+    method: 'POST',
+  }, 12000);
+  if (!res.ok) throw new Error('Reply generation failed');
+  return await res.json();
+}
+
+export async function approveReply(replyId: string, notes = 'Approved by reviewer'): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/community/replies/${replyId}/approve/`, {
+    method: 'POST',
+    body: JSON.stringify({ notes }),
+  }, 8000);
+  if (!res.ok) throw new Error('Failed to approve reply');
+  return await res.json();
+}
+
+export async function rejectReply(replyId: string, reason = 'Rejected'): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/community/replies/${replyId}/reject/`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  }, 8000);
+  if (!res.ok) throw new Error('Failed to reject reply');
+  return await res.json();
+}
+
+export async function postReplyToYouTube(replyId: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/community/replies/${replyId}/post/`, {
+    method: 'POST',
+  }, 12000);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.reason || err.error || 'Failed to post reply');
+  }
+  return await res.json();
+}
+
+export async function editReplyText(replyId: string, text: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/community/replies/${replyId}/edit/`, {
+    method: 'PUT',
+    body: JSON.stringify({ reply_text: text }),
+  }, 8000);
+  if (!res.ok) throw new Error('Failed to edit reply text');
+  return await res.json();
+}
+
+export async function getAudienceDashboard(channelId?: string, days = 28): Promise<any> {
+  try {
+    let url = `${API_BASE}/audience/dashboard/?days=${days}`;
+    if (channelId) url += `&channel_id=${channelId}`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function runAudienceAnalysis(channelId: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/audience/analyze/`, {
+    method: 'POST',
+    body: JSON.stringify({ channel_id: channelId }),
+  }, 15000);
+  if (!res.ok) throw new Error('Audience analysis failed');
+  return await res.json();
+}
+
+export async function convertDemandSignalToTopic(signalId: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/audience/demand-signals/${signalId}/convert-topic/`, {
+    method: 'POST',
+  }, 8000);
+  if (!res.ok) throw new Error('Topic promotion failed');
+  return await res.json();
+}
+
+export async function getAutomationWorkflows(channelId?: string): Promise<any[]> {
+  try {
+    let url = `${API_BASE}/automations/workflows/`;
+    if (channelId) url += `?channel_id=${channelId}`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function runAutomationWorkflow(workflowId: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/automations/workflows/${workflowId}/run/`, {
+    method: 'POST',
+  }, 20000);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Execution failed');
+  }
+  return await res.json();
+}
+
+export async function toggleWorkflowState(workflowId: string, action: 'enable' | 'disable' | 'pause' | 'resume'): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/automations/workflows/${workflowId}/toggle/`, {
+    method: 'POST',
+    body: JSON.stringify({ action }),
+  }, 8000);
+  if (!res.ok) throw new Error('Toggle failed');
+  return await res.json();
+}
+
+export async function getAutomationExecutions(workflowId?: string): Promise<any[]> {
+  try {
+    let url = `${API_BASE}/automations/executions/`;
+    if (workflowId) url += `?workflow_id=${workflowId}`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function getAgentPermissions(): Promise<any[]> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/agents/permissions/`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function emergencyStopAgent(permissionId: string, stopped: boolean, reason?: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/agents/permissions/${permissionId}/emergency-stop/`, {
+    method: 'POST',
+    body: JSON.stringify({ emergency_stopped: stopped, reason }),
+  }, 8000);
+  if (!res.ok) throw new Error('Emergency stop toggle failed');
+  return await res.json();
+}
+
+export async function getAgentExecutionLogs(agentType?: string): Promise<any[]> {
+  try {
+    let url = `${API_BASE}/agents/logs/`;
+    if (agentType) url += `?agent_type=${agentType}`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function getNotifications(params?: { category?: string; unread?: boolean; priority?: string }): Promise<any[]> {
+  try {
+    let url = `${API_BASE}/notifications/`;
+    const q: string[] = [];
+    if (params?.category) q.push(`category=${params.category}`);
+    if (params?.unread) q.push(`unread=true`);
+    if (params?.priority) q.push(`priority=${params.priority}`);
+    if (q.length > 0) url += `?${q.join('&')}`;
+
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function getUnreadNotificationCount(): Promise<number> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/notifications/unread-count/`, { cache: 'no-store' });
+    if (!res.ok) return 0;
+    const data = await res.json();
+    return data.unread_count || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function markNotificationRead(id: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/notifications/${id}/read/`, { method: 'POST' });
+  return await res.json();
+}
+
+export async function markAllNotificationsRead(): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/notifications/mark-all-read/`, { method: 'POST' });
+  return await res.json();
+}

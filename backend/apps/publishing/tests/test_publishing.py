@@ -55,7 +55,7 @@ class TestPublishingGateway:
         # In DRAFT status, upload safety check must reject
         is_safe, reason = gateway.verify_upload_safety(draft, target_visibility='PRIVATE')
         assert is_safe is False
-        assert "status is 'DRAFT'" in reason.lower()
+        assert "status is 'draft'" in reason.lower()
 
     def test_human_approval_grants_valid_state_and_hash_binding(self, publishing_test_setup):
         draft = publishing_test_setup['draft']
@@ -116,9 +116,9 @@ class TestPublishingGateway:
         # Gateway check must detect mismatch and invalidate approval
         is_safe, reason = gateway.verify_upload_safety(draft)
         assert is_safe is False
-        assert "approval revoked" in reason.lower()
         draft.refresh_from_db()
         assert draft.status == 'DRAFT'
+        assert "content modified after approval" in draft.rejection_reason.lower()
 
     def test_video_binary_disk_tampering_invalidates_approval(self, publishing_test_setup):
         draft = publishing_test_setup['draft']

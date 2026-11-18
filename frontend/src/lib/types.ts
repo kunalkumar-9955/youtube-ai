@@ -465,3 +465,226 @@ export interface PublishingStatus {
   resumable_upload_supported: boolean;
   sha256_binary_binding: boolean;
 }
+
+// ==========================================
+// Phase 5: Community, Audience & Automation
+// ==========================================
+
+export interface CommentClassification {
+  id: string;
+  category: 'POSITIVE' | 'NEGATIVE' | 'NEUTRAL' | 'QUESTION' | 'SUGGESTION' | 'APPRECIATION' | 'COMPLAINT' | 'SPAM' | 'POTENTIALLY_HARMFUL' | 'BUSINESS_INQUIRY';
+  confidence: number;
+  explanation: string;
+  recommended_action: 'REPLY' | 'IGNORE' | 'FLAG_SPAM' | 'INVESTIGATE' | 'ESCALATE';
+  is_spam_or_abuse: boolean;
+  spam_reasons: string[];
+  classified_at: string;
+}
+
+export interface ReplyApproval {
+  id: string;
+  approver: number;
+  approver_name: string;
+  from_state: string;
+  to_state: string;
+  reply_text_hash: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface ReplyDraft {
+  id: string;
+  comment: string;
+  reply_text: string;
+  tone: 'FRIENDLY' | 'PROFESSIONAL' | 'CONCISE' | 'DETAILED' | 'CLARIFICATION_REQUEST';
+  language: 'ENGLISH' | 'HINDI' | 'HINGLISH';
+  status: 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED' | 'SCHEDULED' | 'POSTING' | 'POSTED' | 'FAILED' | 'CANCELLED';
+  approved_by: number | null;
+  approver_name?: string;
+  approved_at: string | null;
+  scheduled_time_utc: string | null;
+  posted_at: string | null;
+  posted_reply_id: string;
+  error_message: string;
+  content_hash: string;
+  approval_history: ReplyApproval[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CommunityComment {
+  id: string;
+  channel: string;
+  channel_title: string;
+  video: string | null;
+  youtube_video_id: string;
+  comment_id: string;
+  parent_comment_id: string;
+  author_name: string;
+  author_profile_image: string;
+  text: string;
+  like_count: number;
+  published_at: string;
+  moderation_status: 'PUBLISHED' | 'HELD_FOR_REVIEW' | 'LIKELY_SPAM';
+  is_spam_detected: boolean;
+  classification?: CommentClassification | null;
+  replies: ReplyDraft[];
+  created_at: string;
+}
+
+export interface AudienceInsightSnapshot {
+  id: string;
+  channel: string;
+  sample_size: number;
+  timeframe_days: number;
+  positive_percentage: number;
+  negative_percentage: number;
+  neutral_percentage: number;
+  common_concerns: string[];
+  popular_requests: string[];
+  audience_interests: string[];
+  calculated_at: string;
+}
+
+export interface AudienceQuestion {
+  id: string;
+  channel: string;
+  question_text: string;
+  frequency: number;
+  related_video_title: string;
+  suggested_answer: string;
+  confidence: number;
+  supporting_comment_ids: string[];
+  status: 'UNANSWERED' | 'ADDRESSED' | 'TOPIC_CONVERTED';
+  created_at: string;
+}
+
+export interface ContentDemandSignal {
+  id: string;
+  channel: string;
+  requested_topic: string;
+  mention_count: number;
+  demand_score: number;
+  suggested_format: 'LONG_FORM' | 'SHORTS' | 'SERIES';
+  problem_statement: string;
+  converted_to_topic: string | null;
+  is_converted: boolean;
+  created_at: string;
+}
+
+export interface AudienceDashboardSummary {
+  channel_id: string;
+  channel_title: string;
+  timeframe_days: number;
+  total_comments: number;
+  replied_comments: number;
+  reply_rate_percentage: number;
+  sentiment: {
+    sample_size: number;
+    timeframe_days: number;
+    positive_pct: number;
+    negative_pct: number;
+    neutral_pct: number;
+    common_concerns: string[];
+    popular_requests: string[];
+    audience_interests: string[];
+  };
+  top_faqs: {
+    id: string;
+    question: string;
+    frequency: number;
+    suggested_answer: string;
+    confidence: number;
+    status: string;
+  }[];
+  demand_signals: {
+    id: string;
+    topic: string;
+    mentions: number;
+    score: number;
+    format: string;
+    problem: string;
+    is_converted: boolean;
+  }[];
+}
+
+export interface AutomationExecution {
+  id: string;
+  execution_id: string;
+  workflow: string;
+  workflow_name: string;
+  status: 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'CANCELLED';
+  started_at: string;
+  completed_at: string | null;
+  step_logs: {
+    step: string;
+    status: string;
+    details: any;
+    timestamp: string;
+  }[];
+  error_message: string;
+  items_processed: number;
+  requires_human_attention: boolean;
+  human_attention_reason: string;
+}
+
+export interface AutomationWorkflow {
+  id: string;
+  channel: string | null;
+  channel_title?: string;
+  workflow_type: 'DAILY_COMMUNITY_REVIEW' | 'WEEKLY_CHANNEL_INTELLIGENCE' | 'CONTENT_PRODUCTION_ASSIST' | 'PUBLISHING_READINESS';
+  name: string;
+  description: string;
+  is_enabled: boolean;
+  is_paused: boolean;
+  schedule_interval_hours: number;
+  retry_limit: number;
+  execution_lock: boolean;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  config: any;
+  latest_execution?: AutomationExecution | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentPermission {
+  id: string;
+  agent_type: string;
+  name: string;
+  is_enabled: boolean;
+  allowed_actions: string[];
+  max_daily_invocations: number;
+  daily_invocations_count: number;
+  requires_human_approval: boolean;
+  emergency_stopped: boolean;
+  emergency_stop_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentExecutionLog {
+  id: string;
+  agent_type: string;
+  action: string;
+  authorized: boolean;
+  input_summary: string;
+  output_summary: string;
+  denial_reason: string;
+  execution_latency_ms: number;
+  created_at: string;
+}
+
+export interface UserNotification {
+  id: string;
+  channel: string | null;
+  channel_title?: string;
+  category: string;
+  priority: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
+  title: string;
+  message: string;
+  action_url: string;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+}

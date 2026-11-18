@@ -58,6 +58,10 @@ INSTALLED_APPS = [
     'apps.channel_manager.apps.ChannelManagerConfig',
     'apps.analytics_engine.apps.AnalyticsEngineConfig',
     'apps.publishing.apps.PublishingConfig',
+    'apps.community_manager.apps.CommunityManagerConfig',
+    'apps.audience_intelligence.apps.AudienceIntelligenceConfig',
+    'apps.automation_engine.apps.AutomationEngineConfig',
+    'apps.notifications.apps.NotificationsConfig',
 ]
 
 MIDDLEWARE = [
