@@ -864,3 +864,99 @@ export async function markAllNotificationsRead(): Promise<any> {
   const res = await fetchWithTimeout(`${API_BASE}/notifications/mark-all-read/`, { method: 'POST' });
   return await res.json();
 }
+
+// ==========================================
+// Phase 6: System Reliability & Operations APIs
+// ==========================================
+
+export async function getServiceHealthRegistry(): Promise<any> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/health/services/`, { cache: 'no-store' });
+    if (!res.ok) return { status: 'DEGRADED', services: [] };
+    return await res.json();
+  } catch {
+    return { status: 'UNAVAILABLE', services: [] };
+  }
+}
+
+export async function getHardwareMetrics(): Promise<any> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/health/resources/`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function getTaskExecutions(params?: { status?: string; task_type?: string; is_stuck?: boolean }): Promise<any[]> {
+  try {
+    let url = `${API_BASE}/core/tasks/`;
+    const q: string[] = [];
+    if (params?.status) q.push(`status=${params.status}`);
+    if (params?.task_type) q.push(`task_type=${params.task_type}`);
+    if (params?.is_stuck !== undefined) q.push(`is_stuck=${params.is_stuck}`);
+    if (q.length > 0) url += `?${q.join('&')}`;
+
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function cancelTaskExecution(taskId: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/core/tasks/${taskId}/cancel/`, { method: 'POST' });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to cancel task');
+  }
+  return await res.json();
+}
+
+export async function triggerTaskRecovery(timeoutMinutes: number = 45): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/core/tasks/recover/`, {
+    method: 'POST',
+    body: JSON.stringify({ timeout_minutes: timeoutMinutes }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Task recovery failed');
+  }
+  return await res.json();
+}
+
+export async function getSystemIncidents(params?: { status?: string; severity?: string; category?: string }): Promise<any[]> {
+  try {
+    let url = `${API_BASE}/core/incidents/`;
+    const q: string[] = [];
+    if (params?.status) q.push(`status=${params.status}`);
+    if (params?.severity) q.push(`severity=${params.severity}`);
+    if (params?.category) q.push(`category=${params.category}`);
+    if (q.length > 0) url += `?${q.join('&')}`;
+
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function acknowledgeSystemIncident(id: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/core/incidents/${id}/acknowledge/`, { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to acknowledge incident');
+  return await res.json();
+}
+
+export async function resolveSystemIncident(id: string, notes: string = ''): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/core/incidents/${id}/resolve/`, {
+    method: 'POST',
+    body: JSON.stringify({ notes }),
+  });
+  if (!res.ok) throw new Error('Failed to resolve incident');
+  return await res.json();
+}

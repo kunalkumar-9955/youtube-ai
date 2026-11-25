@@ -48,8 +48,13 @@ class BaseAIProvider(ABC):
     ) -> BaseModel:
         """
         Generates response and validates against a Pydantic schema.
-        Includes automatic retry and JSON error correction.
+        Includes automatic retry, prompt length guard, and JSON error correction.
         """
+        MAX_PROMPT_CHARS = 24000
+        if len(prompt) > MAX_PROMPT_CHARS:
+            logger.warning("Prompt truncated from %d to %d chars to preserve context window.", len(prompt), MAX_PROMPT_CHARS)
+            prompt = prompt[:MAX_PROMPT_CHARS] + "\n...[TRUNCATED TO PRESERVE CONTEXT WINDOW]"
+
         schema_json = json.dumps(schema.model_json_schema(), indent=2)
         system_instruction = (
             f"{system_prompt or ''}\n\n"

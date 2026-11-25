@@ -12,8 +12,15 @@ from apps.ai_engine.workflows.agents.review_agent import review_agent_node
 logger = logging.getLogger('tubepilot.workflows.graph')
 
 def should_continue(state: ResearchWorkflowState) -> str:
-    """Conditional edge checking for errors to prevent uncontrolled loops."""
+    """Conditional edge checking for errors and loop limit safeguards."""
     if state.get('errors') and len(state['errors']) > 0:
+        return END
+    # Loop and iteration guard
+    current_iter = state.get('iteration_count', 0)
+    max_iter = state.get('max_iterations', 10)
+    if current_iter >= max_iter:
+        logger.warning("Agent loop guard triggered: max iterations (%s) reached.", max_iter)
+        state.setdefault('errors', []).append(f"Loop guard: Exceeded max allowed iterations ({max_iter}).")
         return END
     return "next"
 
@@ -62,7 +69,9 @@ def run_full_pipeline(topic_title: str, organization_id: str, language: str = 'e
         'status': 'INITIALIZED',
         'errors': [],
         'tokens_consumed': 0,
-        'step_history': []
+        'step_history': [],
+        'iteration_count': 0,
+        'max_iterations': 10
     }
 
     final_state = research_pipeline.invoke(initial_state)
