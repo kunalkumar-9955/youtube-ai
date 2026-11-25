@@ -96,3 +96,120 @@ class AuditLog(TimeStampedModel):
     def __str__(self):
         actor_name = self.actor.username if self.actor else 'SYSTEM'
         return f"[{self.created_at:%Y-%m-%d %H:%M:%S}] {actor_name} -> {self.action} on {self.entity_type}:{self.entity_id}"
+
+
+class TaskExecution(TimeStampedModel):
+    """
+    Centralized task lifecycle tracking across all asynchronous workers and agent pipelines.
+    Enforces auditability, timeout detection, retry management, and crash recovery.
+    """
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending Dispatch'),
+        ('QUEUED', 'Queued in Broker'),
+        ('RUNNING', 'Running / In Progress'),
+        ('RETRYING', 'Retrying Transient Failure'),
+        ('COMPLETED', 'Successfully Completed'),
+        ('FAILED', 'Failed Permanently'),
+        ('CANCELLED', 'Cancelled by Operator'),
+        ('TIMEOUT', 'Execution Timed Out / Abandoned'),
+    ]
+
+    task_id = models.CharField(max_length=128, unique=True, db_index=True)
+    organization = models.ForeignKey(
+        'accounts.Organization',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='task_executions',
+        db_index=True,
+    )
+    task_type = models.CharField(max_length=64, db_index=True)
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='PENDING', db_index=True)
+    initiated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='initiated_tasks'
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    retry_count = models.PositiveIntegerField(default=0)
+    max_retries = models.PositiveIntegerField(default=3)
+    progress_percent = models.PositiveSmallIntegerField(default=0)
+    duration_sec = models.FloatField(default=0.0)
+    error_summary = models.TextField(blank=True, default='')
+    is_stuck = models.BooleanField(default=False, db_index=True)
+    is_retryable = models.BooleanField(default=True)
+    metadata = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        verbose_name = 'Task Execution'
+        verbose_name_plural = 'Task Executions'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"[{self.status}] {self.task_type} ({self.task_id[:12]})"
+
+
+class SystemIncident(TimeStampedModel):
+    """
+    Operational incident tracking for critical platform errors, worker failures,
+    security breaches, and AI provider degradations with an acknowledgment workflow.
+    """
+    SEVERITY_CHOICES = [
+        ('CRITICAL', 'Critical - Service Impacting'),
+        ('HIGH', 'High - Degradation / Heavy Failure'),
+        ('MEDIUM', 'Medium - Recoverable Failure'),
+        ('LOW', 'Low - Minor Anomaly'),
+        ('INFORMATIONAL', 'Informational Notice'),
+    ]
+
+    CATEGORY_CHOICES = [
+        ('SECURITY', 'Security & Tenant Isolation'),
+        ('AI_PROVIDER', 'AI Provider & Model Degradation'),
+        ('WORKER_FAILURE', 'Worker & Task Crash'),
+        ('DATABASE', 'PostgreSQL Connectivity / Performance'),
+        ('RENDERING', 'FFmpeg / Media Synthesis Error'),
+        ('API', 'External API / Rate Limit Exceeded'),
+        ('STORAGE', 'Disk / Asset Storage Warning'),
+        ('SYSTEM', 'General System / Resource Constraint'),
+    ]
+
+    STATUS_CHOICES = [
+        ('OPEN', 'Open & Unacknowledged'),
+        ('ACKNOWLEDGED', 'Acknowledged by Operator'),
+        ('RESOLVED', 'Resolved'),
+    ]
+
+    organization = models.ForeignKey(
+        'accounts.Organization',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='incidents',
+        db_index=True,
+    )
+    severity = models.CharField(max_length=32, choices=SEVERITY_CHOICES, default='MEDIUM', db_index=True)
+    category = models.CharField(max_length=32, choices=CATEGORY_CHOICES, default='SYSTEM', db_index=True)
+    title = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default='')
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='OPEN', db_index=True)
+    component = models.CharField(max_length=64, db_index=True)
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='resolved_incidents'
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolution_notes = models.TextField(blank=True, default='')
+
+    class Meta:
+        verbose_name = 'System Incident'
+        verbose_name_plural = 'System Incidents'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"[{self.severity}] [{self.status}] {self.title} ({self.component})"

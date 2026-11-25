@@ -19,4 +19,6 @@ class ResearchWorkflowState(TypedDict):
     errors: List[str]
     tokens_consumed: int
     step_history: List[str]
+    iteration_count: int
+    max_iterations: int
 

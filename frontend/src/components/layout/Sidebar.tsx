@@ -24,7 +24,8 @@ import {
   Users,
   Workflow,
   Bot,
-  Bell
+  Bell,
+  Activity
 } from 'lucide-react';
 
 const navItems = [
@@ -42,6 +43,7 @@ const navItems = [
   { name: 'Audience Intel', href: '/audience', icon: Users },
   { name: 'Automations', href: '/automations', icon: Workflow, badge: 'Auto' },
   { name: 'AI Agents', href: '/agents', icon: Bot, badge: 'Guard' },
+  { name: 'Operations & Reliability', href: '/system/operations', icon: Activity, badge: 'SaaS' },
   { name: 'Notifications', href: '/notifications', icon: Bell },
   { name: 'Human Approvals', href: '/approvals', icon: ShieldCheck, badge: 'Required' },
   { name: 'YouTube Channels', href: '/channels', icon: Youtube },

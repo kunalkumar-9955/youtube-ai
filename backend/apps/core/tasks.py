@@ -14,7 +14,13 @@ def add_test_task(self, x, y):
 def execute_research_workflow_task(self, topic_id, organization_id):
     """
     Asynchronous Celery task orchestrating LangGraph research workflow.
+    Integrated with central TaskLifecycleManager.
     """
+    from apps.core.services.task_lifecycle import TaskLifecycleManager
+    task_id = self.request.id or f"local-{topic_id}"
+    TaskLifecycleManager.register_task(task_id, 'RESEARCH_WORKFLOW', organization_id=organization_id)
+    TaskLifecycleManager.start_task(task_id)
+
     logger.info("Executing async research workflow for topic %s, org %s", topic_id, organization_id)
     # Import inside task to ensure clean Celery serialization
     from apps.ai_engine.workflows.graph import run_full_pipeline
@@ -22,20 +28,36 @@ def execute_research_workflow_task(self, topic_id, organization_id):
     
     topic = ResearchTopic.objects.filter(id=topic_id, organization_id=organization_id).first()
     if not topic:
+        exc = ValueError(f"Topic {topic_id} not found in organization {organization_id}")
+        TaskLifecycleManager.fail_task(task_id, exc, is_retryable=False)
         return {'status': 'error', 'detail': 'Topic not found'}
 
     topic.status = 'IN_PROGRESS'
     topic.save()
 
-    result = run_full_pipeline(
-        topic_title=topic.title,
-        organization_id=organization_id,
-        language=topic.target_language or 'en'
-    )
-    
-    topic.status = 'COMPLETED' if not result.get('errors') else 'FAILED'
-    topic.save()
-    return result
+    try:
+        result = run_full_pipeline(
+            topic_title=topic.title,
+            organization_id=organization_id,
+            language=topic.target_language or 'en'
+        )
+        
+        has_errors = bool(result.get('errors'))
+        topic.status = 'COMPLETED' if not has_errors else 'FAILED'
+        topic.save()
+
+        if has_errors:
+            err = RuntimeError("; ".join(result['errors']))
+            TaskLifecycleManager.fail_task(task_id, err, is_retryable=False)
+        else:
+            TaskLifecycleManager.complete_task(task_id, {'topic_title': topic.title})
+
+        return result
+    except Exception as exc:
+        topic.status = 'FAILED'
+        topic.save()
+        TaskLifecycleManager.fail_task(task_id, exc)
+        raise exc
 
 
 @shared_task(bind=True, max_retries=2)

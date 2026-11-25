@@ -54,13 +54,62 @@ def custom_exception_handler(exc, context):
 
 
 
-def get_request_organization(request):
+from rest_framework.exceptions import PermissionDenied
+from apps.accounts.models import Organization
+
+def get_request_organization(request, required: bool = False):
     """
-    Safely resolves the active tenant Organization for the current request.
+    Safely resolves and validates the active tenant Organization for the current request.
+    Checks 'X-Organization-ID' header, query parameter, or payload data.
+    Validates server-side that the authenticated user belongs to the requested organization.
+    Never allows cross-tenant access via arbitrary organization ID injection.
     """
-    org = getattr(request, 'organization', None)
-    if not org and hasattr(request, 'user') and request.user and request.user.is_authenticated:
-        membership = request.user.memberships.select_related('organization').first()
+    user = getattr(request, 'user', None)
+
+    # 1. Check explicit tenant ID from headers, query params, or parsed body
+    target_org_id = None
+    if hasattr(request, 'headers'):
+        target_org_id = request.headers.get('X-Organization-ID') or request.headers.get('X-Workspace-ID')
+    if not target_org_id and hasattr(request, 'query_params'):
+        target_org_id = request.query_params.get('organization_id') or request.query_params.get('organization')
+    if not target_org_id and hasattr(request, 'data') and isinstance(request.data, dict):
+        target_org_id = request.data.get('organization_id') or request.data.get('organization')
+
+    if target_org_id:
+        if user and user.is_authenticated:
+            if user.is_superuser:
+                org = Organization.objects.filter(id=target_org_id).first()
+                if not org and required:
+                    raise PermissionDenied(f"Organization '{target_org_id}' not found.")
+                return org
+
+            membership = user.memberships.filter(organization_id=target_org_id).select_related('organization').first()
+            if not membership:
+                raise PermissionDenied(f"Unauthorized: You are not a member of organization '{target_org_id}'.")
+            return membership.organization
+        elif getattr(settings, 'DEBUG', False):
+            return Organization.objects.filter(id=target_org_id).first()
+        else:
+            raise PermissionDenied("Authentication required to access organization resources.")
+
+    # 2. Derive tenant from user's active memberships
+    if user and user.is_authenticated:
+        membership = user.memberships.select_related('organization').first()
         if membership:
-            org = membership.organization
-    return org
+            return membership.organization
+        if user.is_superuser:
+            return Organization.objects.first()
+        if required:
+            raise PermissionDenied("User does not belong to any active organization.")
+        return None
+
+    # 3. Development fallback
+    if getattr(settings, 'DEBUG', False):
+        org = Organization.objects.first()
+        if not org and required:
+            org = Organization.objects.create(name="Default Studio")
+        return org
+
+    if required:
+        raise PermissionDenied("Authentication required to access tenant organization.")
+    return None

@@ -688,3 +688,93 @@ export interface UserNotification {
   read_at: string | null;
   created_at: string;
 }
+
+// Phase 6: Operational Reliability & SaaS System Types
+export interface ServiceHealthItem {
+  service: string;
+  status: 'HEALTHY' | 'DEGRADED' | 'UNAVAILABLE' | 'NOT_CONFIGURED' | 'UNKNOWN';
+  latency_ms: number;
+  details: Record<string, any>;
+  error: string | null;
+  last_checked: string;
+}
+
+export interface ServiceRegistryReport {
+  status: 'HEALTHY' | 'DEGRADED' | 'UNAVAILABLE';
+  timestamp: string;
+  service_count: number;
+  services: ServiceHealthItem[];
+}
+
+export interface HardwareMetrics {
+  cpu: {
+    utilization_percent: number;
+    core_count: number;
+    physical_cores: number;
+  };
+  ram: {
+    total_gb: number;
+    available_gb: number;
+    used_percent: number;
+    is_low_memory: boolean;
+  };
+  disk: {
+    drive: string;
+    total_gb: number;
+    free_gb: number;
+    used_percent: number;
+    is_low_disk: boolean;
+  };
+  gpu: {
+    available: boolean;
+    name: string;
+    vram_total_mb: number;
+    vram_used_mb: number;
+    vram_free_mb: number;
+    gpu_util_percent: number;
+    temperature_c: number;
+  };
+  target_profile: string;
+}
+
+export interface TaskExecution {
+  id: string;
+  task_id: string;
+  organization: string | null;
+  organization_name?: string;
+  task_type: string;
+  status: 'PENDING' | 'QUEUED' | 'RUNNING' | 'RETRYING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'TIMEOUT';
+  initiated_by: string | null;
+  initiated_by_username?: string;
+  started_at: string | null;
+  completed_at: string | null;
+  retry_count: number;
+  max_retries: number;
+  progress_percent: number;
+  duration_sec: number;
+  error_summary: string;
+  is_stuck: boolean;
+  is_retryable: boolean;
+  metadata: Record<string, any>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SystemIncident {
+  id: string;
+  organization: string | null;
+  organization_name?: string;
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFORMATIONAL';
+  category: 'SECURITY' | 'AI_PROVIDER' | 'WORKER_FAILURE' | 'DATABASE' | 'RENDERING' | 'API' | 'STORAGE' | 'SYSTEM';
+  title: string;
+  description: string;
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+  component: string;
+  resolved_by: string | null;
+  resolved_by_username?: string;
+  resolved_at: string | null;
+  resolution_notes: string;
+  created_at: string;
+  updated_at: string;
+}
+

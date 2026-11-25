@@ -15,6 +15,7 @@ from .serializers import (
     WorkflowTriggerSerializer
 )
 from apps.core.permissions import IsTenantMember
+from apps.core.utils import get_request_organization
 from apps.ai_engine.providers.factory import get_ai_provider
 from apps.ai_engine.workflows.graph import run_full_pipeline
 
@@ -34,16 +35,7 @@ class ResearchTopicListCreateView(generics.ListCreateAPIView):
         return ResearchTopic.objects.none()
 
     def perform_create(self, serializer):
-        user = self.request.user
-        if user and user.is_authenticated:
-            org = user.memberships.first().organization if user.memberships.exists() else None
-        elif getattr(settings, 'DEBUG', False):
-            from apps.accounts.models import Organization
-            org = Organization.objects.first()
-            if not org:
-                org = Organization.objects.create(name="Default Studio")
-        else:
-            raise PermissionDenied("Authentication required.")
+        org = get_request_organization(self.request, required=True)
         serializer.save(organization=org)
 
 
@@ -108,25 +100,8 @@ class TriggerResearchWorkflowView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        user = request.user
-        org_id = data.get('organization_id')
-        if user and user.is_authenticated:
-            if not org_id:
-                membership = user.memberships.first()
-                if not membership and not user.is_superuser:
-                    raise PermissionDenied("No active organization found.")
-                org_id = membership.organization.id if membership else None
-            else:
-                if not user.is_superuser and not user.memberships.filter(organization_id=org_id).exists():
-                    raise PermissionDenied("Access to specified organization is unauthorized.")
-        elif getattr(settings, 'DEBUG', False):
-            from apps.accounts.models import Organization
-            org = Organization.objects.first()
-            if not org:
-                org = Organization.objects.create(name="Default Studio")
-            org_id = org.id
-        else:
-            raise PermissionDenied("Authentication required.")
+        org = get_request_organization(request, required=True)
+        org_id = org.id
 
         topic_title = data['topic']
         lang = data.get('language', 'en')
