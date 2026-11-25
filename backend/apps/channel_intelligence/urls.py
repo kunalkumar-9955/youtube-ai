@@ -1,0 +1,36 @@
+from django.urls import path
+from .views import (
+    ChannelIntelligenceReportView,
+    ContentPerformanceAnalysisListView,
+    TopicOpportunityListView,
+    TopicOpportunityConvertView,
+    StrategyRecommendationListView,
+    TitleAnalysisView,
+    ThumbnailAnalysisView,
+    OptimizationExperimentListView,
+    OptimizationExperimentConcludeView,
+    PublishingTimeAnalysisView,
+    RecommendationOutcomeListView,
+    RecommendationDecisionView,
+    RecommendationEvaluateView,
+    LearningAdjustmentsView,
+    MultiChannelComparisonView,
+)
+
+urlpatterns = [
+    path('report/', ChannelIntelligenceReportView.as_view(), name='intelligence_report'),
+    path('content-performance/', ContentPerformanceAnalysisListView.as_view(), name='content_performance_list'),
+    path('topics/', TopicOpportunityListView.as_view(), name='topic_opportunity_list'),
+    path('topics/<uuid:pk>/convert/', TopicOpportunityConvertView.as_view(), name='topic_opportunity_convert'),
+    path('strategy/', StrategyRecommendationListView.as_view(), name='strategy_recommendation_list'),
+    path('title-analysis/', TitleAnalysisView.as_view(), name='title_analysis'),
+    path('thumbnail-analysis/', ThumbnailAnalysisView.as_view(), name='thumbnail_analysis'),
+    path('experiments/', OptimizationExperimentListView.as_view(), name='optimization_experiments_list'),
+    path('experiments/<uuid:pk>/conclude/', OptimizationExperimentConcludeView.as_view(), name='optimization_experiment_conclude'),
+    path('publishing-times/', PublishingTimeAnalysisView.as_view(), name='publishing_time_analysis'),
+    path('outcomes/', RecommendationOutcomeListView.as_view(), name='recommendation_outcome_list'),
+    path('outcomes/<str:recommendation_id>/decision/', RecommendationDecisionView.as_view(), name='recommendation_decision'),
+    path('outcomes/<str:recommendation_id>/evaluate/', RecommendationEvaluateView.as_view(), name='recommendation_evaluate'),
+    path('learning-weights/', LearningAdjustmentsView.as_view(), name='learning_weights'),
+    path('multichannel/', MultiChannelComparisonView.as_view(), name='multichannel_comparison'),
+]

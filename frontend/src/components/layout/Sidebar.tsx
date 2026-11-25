@@ -25,12 +25,14 @@ import {
   Workflow,
   Bot,
   Bell,
-  Activity
+  Activity,
+  TrendingUp
 } from 'lucide-react';
 
 const navItems = [
   { name: 'Dashboard', href: '/', icon: LayoutDashboard },
   { name: 'AI Control Center', href: '/ai', icon: BrainCircuit, badge: 'Local' },
+  { name: 'Channel Intelligence', href: '/intelligence', icon: TrendingUp, badge: 'Phase 7' },
   { name: 'Research Studio', href: '/research', icon: Compass },
   { name: 'Topic Discovery', href: '/topics', icon: Sparkles },
   { name: 'Script Studio', href: '/scripts', icon: ScrollText },

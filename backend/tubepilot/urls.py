@@ -50,6 +50,7 @@ urlpatterns = [
     path('api/v1/automations/', include('apps.automation_engine.urls')),
     path('api/v1/notifications/', include('apps.notifications.urls')),
     path('api/v1/agents/', include('apps.ai_engine.urls')),
+    path('api/v1/intelligence/', include('apps.channel_intelligence.urls')),
 ]
 
 from django.conf import settings

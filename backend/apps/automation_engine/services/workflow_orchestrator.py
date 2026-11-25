@@ -13,6 +13,13 @@ from apps.audience_intelligence.services.content_demand_service import ContentDe
 from apps.channels.models import VideoDraft
 from apps.publishing.services.approval_gateway import HumanApprovalGateway
 from apps.notifications.models import UserNotification
+from apps.channel_intelligence.services.channel_analyzer import ChannelIntelligenceEngine
+from apps.channel_intelligence.services.content_evaluator import ContentPerformanceIntelligence
+from apps.channel_intelligence.services.topic_discovery_engine import IntelligentTopicDiscoveryEngine
+from apps.channel_intelligence.services.strategy_optimizer import StrategyOptimizationEngine
+from apps.channel_intelligence.services.publishing_time_analyzer import PublishingTimeIntelligence
+from apps.channel_intelligence.services.learning_engine import AutonomousLearningEngine
+from apps.channel_intelligence.models import TopicOpportunity, RecommendationOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +59,16 @@ class AutomationOrchestrator:
                 self._run_daily_community_review(workflow, execution)
             elif w_type == 'WEEKLY_CHANNEL_INTELLIGENCE':
                 self._run_weekly_channel_intelligence(workflow, execution)
+            elif w_type == 'CONTENT_OPPORTUNITY_DISCOVERY':
+                self._run_content_opportunity_discovery(workflow, execution)
+            elif w_type == 'PERFORMANCE_IMPROVEMENT':
+                self._run_performance_improvement(workflow, execution)
+            elif w_type == 'AUDIENCE_FEEDBACK_INTELLIGENCE':
+                self._run_audience_feedback_intelligence(workflow, execution)
+            elif w_type == 'RECOMMENDATION_EVALUATION':
+                self._run_recommendation_evaluation(workflow, execution)
+            elif w_type == 'MONTHLY_STRATEGY_REVIEW':
+                self._run_monthly_strategy_review(workflow, execution)
             elif w_type == 'CONTENT_PRODUCTION_ASSIST':
                 self._run_content_production_assist(workflow, execution)
             elif w_type == 'PUBLISHING_READINESS':
@@ -134,7 +151,24 @@ class AutomationOrchestrator:
         if not channel:
             raise ValueError("Weekly Channel Intelligence requires a designated channel.")
 
-        # Step 1: Sentiment analysis
+        # Step 1: Channel diagnostic report
+        channel_engine = ChannelIntelligenceEngine()
+        report = channel_engine.generate_report(channel=channel, reporting_period_days=28)
+        execution.log_step("GENERATE_INTELLIGENCE_REPORT", "COMPLETED", {
+            'report_id': str(report.id),
+            'views': report.total_views,
+            'subscribers': report.subscriber_gain,
+            'data_origin': report.data_origin
+        })
+
+        # Step 2: Optimal publishing windows
+        pub_engine = PublishingTimeIntelligence()
+        windows = pub_engine.analyze_publishing_windows(channel)
+        execution.log_step("CALCULATE_PUBLISHING_WINDOWS", "COMPLETED", {
+            'recommendation_count': len(windows.get('recommended_windows', []))
+        })
+
+        # Step 3: Audience sentiment and demand signals
         sentiment_analyzer = AudienceSentimentAnalyzer()
         insight = sentiment_analyzer.analyze_channel_sentiment(channel, timeframe_days=7)
         execution.log_step("ANALYZE_SENTIMENT", "COMPLETED", {
@@ -142,17 +176,7 @@ class AutomationOrchestrator:
             'positive_pct': insight.positive_percentage
         })
 
-        # Step 2: FAQ clustering
-        faq_service = FAQClusteringService()
-        faqs = faq_service.cluster_channel_questions(channel)
-        execution.log_step("CLUSTER_FAQS", "COMPLETED", {'faqs_detected': len(faqs)})
-
-        # Step 3: Demand signals
-        demand_service = ContentDemandService()
-        signals = demand_service.analyze_demand_signals(channel)
-        execution.log_step("EXTRACT_DEMAND_SIGNALS", "COMPLETED", {'signals_extracted': len(signals)})
-
-        execution.items_processed = len(faqs) + len(signals)
+        execution.items_processed = 1
 
         # Step 4: Notify authorized user
         UserNotification.objects.create(
@@ -160,9 +184,162 @@ class AutomationOrchestrator:
             channel=channel,
             category='ANALYTICS_REPORT',
             priority='NORMAL',
-            title=f"Weekly Audience Intelligence Ready for {channel.title}",
-            message=f"Sentiment: {insight.positive_percentage}% Positive. {len(faqs)} FAQs and {len(signals)} new topic demand signals surfaced.",
+            title=f"Weekly Channel Intelligence Ready for {channel.title}",
+            message=f"Views: {report.total_views:,} | Avg Retention: {report.avg_retention_rate:.1f}% | Provenance: {report.data_origin}",
+            action_url='/intelligence'
+        )
+
+    def _run_content_opportunity_discovery(self, workflow: AutomationWorkflow, execution: AutomationExecution):
+        channel = workflow.channel
+        if not channel:
+            raise ValueError("Content Opportunity Discovery requires a designated channel.")
+
+        discovery_engine = IntelligentTopicDiscoveryEngine()
+        opportunities = discovery_engine.discover_opportunities(channel=channel, limit=5)
+        high_score_count = sum(1 for o in opportunities if o.opportunity_score >= 70.0)
+
+        execution.log_step("DISCOVER_TOPIC_OPPORTUNITIES", "COMPLETED", {
+            'total_opportunities': len(opportunities),
+            'high_score_count': high_score_count,
+            'titles': [o.title for o in opportunities[:3]]
+        })
+        execution.items_processed = len(opportunities)
+
+        if high_score_count > 0:
+            execution.requires_human_attention = True
+            execution.human_attention_reason = f"{high_score_count} high-conviction content opportunities discovered."
+            UserNotification.objects.create(
+                organization=workflow.organization,
+                channel=channel,
+                category='CONTENT_OPPORTUNITY',
+                priority='NORMAL',
+                title=f"{high_score_count} Content Opportunities Surfaced for {channel.title}",
+                message=f"Autonomous intelligence identified {high_score_count} high-demand content gaps ready for review.",
+                action_url='/intelligence'
+            )
+
+    def _run_performance_improvement(self, workflow: AutomationWorkflow, execution: AutomationExecution):
+        channel = workflow.channel
+        if not channel:
+            raise ValueError("Performance Improvement requires a designated channel.")
+
+        evaluator = ContentPerformanceIntelligence()
+        analysis = evaluator.analyze_video(channel=channel, title=f"{channel.title} Core Tutorial Benchmark")
+
+        execution.log_step("ANALYZE_VIDEO_PERFORMANCE", "COMPLETED", {
+            'analysis_id': str(analysis.id),
+            'video_title': analysis.video_title,
+            'retention_rate': float(analysis.average_retention_rate),
+            'hook_retention_rate': float(analysis.hook_retention_rate),
+            'drop_off_reason': analysis.primary_drop_off_reason
+        })
+        execution.items_processed = 1
+
+        if analysis.hook_retention_rate < 50.0:
+            execution.requires_human_attention = True
+            execution.human_attention_reason = f"Hook drop-off rate of {analysis.hook_retention_rate}% requires opening adjustment."
+            UserNotification.objects.create(
+                organization=workflow.organization,
+                channel=channel,
+                category='PERFORMANCE_ALERT',
+                priority='HIGH',
+                title=f"Retention Alert for {channel.title}",
+                message=f"Early viewer drop-off detected: {analysis.primary_drop_off_reason}",
+                action_url='/intelligence'
+            )
+
+    def _run_audience_feedback_intelligence(self, workflow: AutomationWorkflow, execution: AutomationExecution):
+        channel = workflow.channel
+        if not channel:
+            raise ValueError("Audience Feedback Intelligence requires a designated channel.")
+
+        sentiment_analyzer = AudienceSentimentAnalyzer()
+        insight = sentiment_analyzer.analyze_channel_sentiment(channel, timeframe_days=14)
+
+        faq_service = FAQClusteringService()
+        faqs = faq_service.cluster_channel_questions(channel)
+
+        demand_service = ContentDemandService()
+        signals = demand_service.analyze_demand_signals(channel)
+
+        execution.log_step("ANALYZE_AUDIENCE_FEEDBACK", "COMPLETED", {
+            'sentiment_positive_pct': insight.positive_percentage,
+            'faq_clusters_count': len(faqs),
+            'demand_signals_count': len(signals)
+        })
+        execution.items_processed = len(faqs) + len(signals)
+
+        UserNotification.objects.create(
+            organization=workflow.organization,
+            channel=channel,
+            category='ANALYTICS_REPORT',
+            priority='NORMAL',
+            title=f"Audience Feedback Digest for {channel.title}",
+            message=f"{len(faqs)} FAQ clusters and {len(signals)} demand signals identified from audience feedback.",
             action_url='/audience'
+        )
+
+    def _run_recommendation_evaluation(self, workflow: AutomationWorkflow, execution: AutomationExecution):
+        channel = workflow.channel
+        if not channel:
+            raise ValueError("Recommendation Evaluation requires a designated channel.")
+
+        learning_engine = AutonomousLearningEngine()
+        pending_outcomes = RecommendationOutcome.objects.filter(
+            channel=channel,
+            organization=workflow.organization,
+            measured_outcome='INCONCLUSIVE'
+        )[:10]
+
+        evaluated_count = 0
+        for out in pending_outcomes:
+            evaluated = learning_engine.evaluate_recommendation_outcome(out.recommendation_id)
+            if evaluated.measured_outcome != 'INCONCLUSIVE':
+                evaluated_count += 1
+
+        # Adjust weights if sufficient samples exist
+        adjustments = learning_engine.update_adaptive_weights(channel)
+
+        execution.log_step("EVALUATE_RECOMMENDATION_OUTCOMES", "COMPLETED", {
+            'pending_checked': len(pending_outcomes),
+            'evaluated_count': evaluated_count,
+            'weights_adjusted': len(adjustments)
+        })
+        execution.items_processed = evaluated_count
+
+        if evaluated_count > 0:
+            UserNotification.objects.create(
+                organization=workflow.organization,
+                channel=channel,
+                category='LEARNING_UPDATE',
+                priority='NORMAL',
+                title=f"Closed-Loop Outcomes Evaluated for {channel.title}",
+                message=f"Evaluated {evaluated_count} recommendation outcomes. Adaptive scoring weights updated.",
+                action_url='/intelligence'
+            )
+
+    def _run_monthly_strategy_review(self, workflow: AutomationWorkflow, execution: AutomationExecution):
+        channel = workflow.channel
+        if not channel:
+            raise ValueError("Monthly Strategy Review requires a designated channel.")
+
+        optimizer = StrategyOptimizationEngine()
+        recommendations = optimizer.generate_strategy_recommendations(channel=channel)
+
+        execution.log_step("GENERATE_MONTHLY_STRATEGY", "COMPLETED", {
+            'recommendations_count': len(recommendations),
+            'strategy_titles': [r.title for r in recommendations]
+        })
+        execution.items_processed = len(recommendations)
+
+        UserNotification.objects.create(
+            organization=workflow.organization,
+            channel=channel,
+            category='STRATEGY_REVIEW',
+            priority='NORMAL',
+            title=f"Monthly Strategic Review Ready for {channel.title}",
+            message=f"{len(recommendations)} strategic recommendations and series plans developed for upcoming cycle.",
+            action_url='/intelligence'
         )
 
     def _run_content_production_assist(self, workflow: AutomationWorkflow, execution: AutomationExecution):

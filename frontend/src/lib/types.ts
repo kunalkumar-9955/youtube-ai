@@ -778,3 +778,196 @@ export interface SystemIncident {
   updated_at: string;
 }
 
+// ==========================================
+// PHASE 7: AUTONOMOUS INTELLIGENCE TYPES
+// ==========================================
+
+export interface ChannelIntelligenceReport {
+  id: string;
+  organization: string;
+  organization_name?: string;
+  channel: string;
+  channel_title?: string;
+  start_date: string;
+  end_date: string;
+  reporting_period_days: number;
+  data_origin: 'LIVE_YOUTUBE_API' | 'SYNTHETIC_HEURISTIC_SIMULATION';
+  limitations_disclosure: string;
+  total_views: number;
+  total_watch_time_hours: number;
+  avg_view_duration_seconds: number;
+  avg_retention_rate: number;
+  subscriber_gain: number;
+  format_performance_breakdown: Record<string, any>;
+  top_performing_topics: string[];
+  underperforming_topics: string[];
+  early_drop_off_patterns: Record<string, any>;
+  traffic_source_distribution: Record<string, any>;
+  overall_recommendations: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ContentPerformanceAnalysis {
+  id: string;
+  organization: string;
+  organization_name?: string;
+  channel: string;
+  channel_title?: string;
+  video_id: string;
+  video_title: string;
+  published_at?: string | null;
+  total_views: number;
+  average_view_duration_seconds: number;
+  average_retention_rate: number;
+  click_through_rate: number;
+  hook_retention_rate: number;
+  middle_retention_rate: number;
+  end_screen_retention_rate: number;
+  primary_drop_off_second: number;
+  primary_drop_off_reason: string;
+  diagnostic_insights: string[];
+  retention_datapoints: Array<{ second: number; retention: number }>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TopicOpportunity {
+  id: string;
+  organization: string;
+  channel: string;
+  channel_title?: string;
+  title: string;
+  description: string;
+  target_cluster: string;
+  format_type: 'SHORT' | 'LONG_FORM' | 'SERIES_EPISODE' | 'LIVESTREAM';
+  opportunity_score: number;
+  audience_demand_evidence: Record<string, any>;
+  competitor_gap_analysis: Record<string, any>;
+  priority: 'HIGH' | 'MEDIUM' | 'LOW';
+  status: 'DISCOVERED' | 'CONVERTED_TO_DRAFT' | 'DISMISSED';
+  converted_draft?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StrategyRecommendation {
+  id: string;
+  organization: string;
+  channel: string;
+  channel_title?: string;
+  recommendation_type: 'CONTENT_PILLAR_SHIFT' | 'MULTI_PART_SERIES' | 'FORMAT_EXPERIMENT' | 'PACING_ADJUSTMENT' | 'CALL_TO_ACTION_OPTIMIZATION';
+  title: string;
+  rationale: string;
+  supporting_data_points: Record<string, any>;
+  expected_impact: string;
+  effort_level: 'LOW' | 'MEDIUM' | 'HIGH';
+  series_plan: string[];
+  status: 'PROPOSED' | 'ACCEPTED' | 'REJECTED' | 'IMPLEMENTED';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExperimentVariant {
+  id: string;
+  variant_label: string;
+  variant_text: string;
+  image_path?: string | null;
+  impressions: number;
+  clicks: number;
+  measured_ctr: number;
+  is_winner: boolean;
+  statistical_confidence: number;
+}
+
+export interface OptimizationExperiment {
+  id: string;
+  organization: string;
+  channel: string;
+  channel_title?: string;
+  experiment_type: 'TITLE' | 'THUMBNAIL' | 'PUBLISHING_TIME';
+  target_video_title: string;
+  status: 'DRAFT' | 'ACTIVE' | 'CONCLUDED' | 'CANCELLED';
+  variants: ExperimentVariant[];
+  winning_variant?: ExperimentVariant | null;
+  analysis_summary: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecommendationOutcome {
+  id: string;
+  organization: string;
+  channel: string;
+  channel_title?: string;
+  recommendation_id: string;
+  recommendation_type: string;
+  recommendation_payload: Record<string, any>;
+  supporting_evidence: Record<string, any>;
+  confidence_score: number;
+  user_decision: 'ACCEPTED' | 'REJECTED' | 'MODIFIED' | 'PENDING';
+  user_feedback_notes: string;
+  implemented_draft?: string | null;
+  baseline_metrics: Record<string, any>;
+  post_implementation_metrics: Record<string, any>;
+  measured_outcome: 'IMPROVED' | 'NO_SIGNIFICANT_CHANGE' | 'DECLINED' | 'INCONCLUSIVE' | 'NOT_IMPLEMENTED';
+  measured_lift_percent: number;
+  outcome_notes: string;
+  evaluated_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LearningAdjustment {
+  id: string;
+  organization: string;
+  channel: string;
+  channel_title?: string;
+  feature_name: string;
+  original_weight: number;
+  adjusted_weight: number;
+  sample_size: number;
+  reason: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PublishingTimeAnalysisData {
+  channel_id: string;
+  channel_title: string;
+  data_origin: string;
+  sample_size: number;
+  recommended_windows: Array<{
+    day: string;
+    day_index: number;
+    hour: number;
+    formatted_window: string;
+    expected_viewer_activity_score: number;
+    recommended_reason: string;
+  }>;
+  hourly_heatmap: Record<string, number>;
+  confidence_score: number;
+  correlation_disclaimer: string;
+}
+
+export interface MultiChannelComparisonData {
+  organization_id: string;
+  organization_name: string;
+  total_channels_analyzed: number;
+  benchmark_average_views: number;
+  benchmark_average_retention: number;
+  channels: Array<{
+    channel_id: string;
+    channel_title: string;
+    subscriber_count: number;
+    total_views: number;
+    average_retention_rate: number;
+    normalized_views_per_subscriber: number;
+    status: string;
+    top_strength: string;
+    improvement_priority: string;
+  }>;
+  portfolio_recommendations: string[];
+}
+

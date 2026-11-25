@@ -11,6 +11,11 @@ class AutomationWorkflow(BaseTenantModel):
     WORKFLOW_TYPES = [
         ('DAILY_COMMUNITY_REVIEW', 'Daily Community Review'),
         ('WEEKLY_CHANNEL_INTELLIGENCE', 'Weekly Channel Intelligence'),
+        ('CONTENT_OPPORTUNITY_DISCOVERY', 'Content Opportunity Discovery'),
+        ('PERFORMANCE_IMPROVEMENT', 'Performance Improvement Analysis'),
+        ('AUDIENCE_FEEDBACK_INTELLIGENCE', 'Audience Feedback Intelligence'),
+        ('RECOMMENDATION_EVALUATION', 'Recommendation Outcome Evaluation'),
+        ('MONTHLY_STRATEGY_REVIEW', 'Monthly Strategy Review'),
         ('CONTENT_PRODUCTION_ASSIST', 'Content Production Assistance'),
         ('PUBLISHING_READINESS', 'Publishing Readiness Check'),
     ]

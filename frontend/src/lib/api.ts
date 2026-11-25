@@ -960,3 +960,241 @@ export async function resolveSystemIncident(id: string, notes: string = ''): Pro
   if (!res.ok) throw new Error('Failed to resolve incident');
   return await res.json();
 }
+
+// ==========================================
+// PHASE 7: AUTONOMOUS INTELLIGENCE API METHODS
+// ==========================================
+
+export async function getChannelIntelligenceReport(channelId?: string, days: number = 28): Promise<any> {
+  try {
+    const url = channelId 
+      ? `${API_BASE}/intelligence/report/?channel_id=${channelId}&days=${days}`
+      : `${API_BASE}/intelligence/report/?days=${days}`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function generateChannelIntelligenceReport(channelId?: string, days: number = 28): Promise<any> {
+  const url = `${API_BASE}/intelligence/report/`;
+  const res = await fetchWithTimeout(url, {
+    method: 'POST',
+    body: JSON.stringify({ channel_id: channelId, days }),
+  });
+  if (!res.ok) throw new Error('Failed to generate intelligence report');
+  return await res.json();
+}
+
+export async function getContentPerformanceAnalyses(channelId?: string): Promise<any[]> {
+  try {
+    const url = channelId 
+      ? `${API_BASE}/intelligence/content-performance/?channel_id=${channelId}`
+      : `${API_BASE}/intelligence/content-performance/`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function getTopicOpportunities(channelId?: string): Promise<any[]> {
+  try {
+    const url = channelId 
+      ? `${API_BASE}/intelligence/topics/?channel_id=${channelId}`
+      : `${API_BASE}/intelligence/topics/`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function generateTopicOpportunities(channelId?: string, limit: number = 5): Promise<any[]> {
+  const res = await fetchWithTimeout(`${API_BASE}/intelligence/topics/`, {
+    method: 'POST',
+    body: JSON.stringify({ channel_id: channelId, limit }),
+  });
+  if (!res.ok) throw new Error('Failed to generate topic opportunities');
+  return await res.json();
+}
+
+export async function convertTopicOpportunityToDraft(opportunityId: string, channelId?: string): Promise<any> {
+  const url = channelId 
+    ? `${API_BASE}/intelligence/topics/${opportunityId}/convert/?channel_id=${channelId}`
+    : `${API_BASE}/intelligence/topics/${opportunityId}/convert/`;
+  const res = await fetchWithTimeout(url, { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to convert opportunity to video draft');
+  return await res.json();
+}
+
+export async function getStrategyRecommendations(channelId?: string): Promise<any[]> {
+  try {
+    const url = channelId 
+      ? `${API_BASE}/intelligence/strategy/?channel_id=${channelId}`
+      : `${API_BASE}/intelligence/strategy/`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function generateStrategyRecommendations(channelId?: string): Promise<any[]> {
+  const res = await fetchWithTimeout(`${API_BASE}/intelligence/strategy/`, {
+    method: 'POST',
+    body: JSON.stringify({ channel_id: channelId }),
+  });
+  if (!res.ok) throw new Error('Failed to generate strategy recommendations');
+  return await res.json();
+}
+
+export async function analyzeTitle(title: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/intelligence/title-analysis/`, {
+    method: 'POST',
+    body: JSON.stringify({ title }),
+  });
+  if (!res.ok) throw new Error('Failed to analyze title');
+  return await res.json();
+}
+
+export async function analyzeThumbnail(imagePath: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/intelligence/thumbnail-analysis/`, {
+    method: 'POST',
+    body: JSON.stringify({ image_path: imagePath }),
+  });
+  if (!res.ok) throw new Error('Failed to analyze thumbnail');
+  return await res.json();
+}
+
+export async function getOptimizationExperiments(channelId?: string): Promise<any[]> {
+  try {
+    const url = channelId 
+      ? `${API_BASE}/intelligence/experiments/?channel_id=${channelId}`
+      : `${API_BASE}/intelligence/experiments/`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function createOptimizationExperiment(data: any): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/intelligence/experiments/`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) throw new Error('Failed to create optimization experiment');
+  return await res.json();
+}
+
+export async function concludeOptimizationExperiment(experimentId: string, channelId?: string): Promise<any> {
+  const url = channelId
+    ? `${API_BASE}/intelligence/experiments/${experimentId}/conclude/?channel_id=${channelId}`
+    : `${API_BASE}/intelligence/experiments/${experimentId}/conclude/`;
+  const res = await fetchWithTimeout(url, { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to conclude experiment');
+  return await res.json();
+}
+
+export async function getPublishingTimeAnalysis(channelId?: string): Promise<any> {
+  try {
+    const url = channelId 
+      ? `${API_BASE}/intelligence/publishing-times/?channel_id=${channelId}`
+      : `${API_BASE}/intelligence/publishing-times/`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function getRecommendationOutcomes(channelId?: string): Promise<any[]> {
+  try {
+    const url = channelId 
+      ? `${API_BASE}/intelligence/outcomes/?channel_id=${channelId}`
+      : `${API_BASE}/intelligence/outcomes/`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function recordRecommendationDecision(
+  recommendationId: string, 
+  decision: 'ACCEPTED' | 'REJECTED' | 'MODIFIED', 
+  notes?: string,
+  channelId?: string
+): Promise<any> {
+  const url = channelId
+    ? `${API_BASE}/intelligence/outcomes/${encodeURIComponent(recommendationId)}/decision/?channel_id=${channelId}`
+    : `${API_BASE}/intelligence/outcomes/${encodeURIComponent(recommendationId)}/decision/`;
+  const res = await fetchWithTimeout(url, {
+    method: 'POST',
+    body: JSON.stringify({ decision, notes }),
+  });
+  if (!res.ok) throw new Error('Failed to record decision');
+  return await res.json();
+}
+
+export async function evaluateRecommendationOutcome(
+  recommendationId: string,
+  metrics?: any,
+  channelId?: string
+): Promise<any> {
+  const url = channelId
+    ? `${API_BASE}/intelligence/outcomes/${encodeURIComponent(recommendationId)}/evaluate/?channel_id=${channelId}`
+    : `${API_BASE}/intelligence/outcomes/${encodeURIComponent(recommendationId)}/evaluate/`;
+  const res = await fetchWithTimeout(url, {
+    method: 'POST',
+    body: JSON.stringify({ metrics }),
+  });
+  if (!res.ok) throw new Error('Failed to evaluate outcome');
+  return await res.json();
+}
+
+export async function getLearningWeights(channelId?: string): Promise<any> {
+  try {
+    const url = channelId 
+      ? `${API_BASE}/intelligence/learning-weights/?channel_id=${channelId}`
+      : `${API_BASE}/intelligence/learning-weights/`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function resetLearningWeights(channelId?: string): Promise<any> {
+  const url = channelId 
+    ? `${API_BASE}/intelligence/learning-weights/?channel_id=${channelId}`
+    : `${API_BASE}/intelligence/learning-weights/`;
+  const res = await fetchWithTimeout(url, { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to reset learning weights');
+  return await res.json();
+}
+
+export async function getMultiChannelComparison(): Promise<any> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/intelligence/multichannel/`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
