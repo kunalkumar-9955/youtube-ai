@@ -44,7 +44,7 @@ export default async function DashboardPage() {
             </div>
 
             <Link
-              href="/channels/new"
+              href="/channels"
               className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold shadow transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />

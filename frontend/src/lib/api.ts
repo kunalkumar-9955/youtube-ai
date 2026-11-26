@@ -472,6 +472,18 @@ export async function disconnectOAuth(channelId: string): Promise<any> {
   return await res.json();
 }
 
+export async function completeOAuthCallback(code: string, state: string, redirectUri: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/channel-manager/oauth/callback/`, {
+    method: 'POST',
+    body: JSON.stringify({ code, state, redirect_uri: redirectUri }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || err.error || 'Failed to exchange authorization code');
+  }
+  return await res.json();
+}
+
 export async function syncChannel(channelId: string): Promise<any> {
   const res = await fetchWithTimeout(`${API_BASE}/channel-manager/channels/${channelId}/sync/`, {
     method: 'POST',
@@ -1197,4 +1209,122 @@ export async function getMultiChannelComparison(): Promise<any> {
   } catch {
     return null;
   }
+}
+
+// ==========================================
+// PHASE 8: AUTHENTICATION & WORKSPACE ONBOARDING
+// ==========================================
+
+export async function loginUser(credentials: { username: string; password: string }): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/auth/token/`, {
+    method: 'POST',
+    body: JSON.stringify(credentials),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Invalid username or password.');
+  }
+  const data = await res.json();
+  if (typeof window !== 'undefined' && data.access) {
+    localStorage.setItem('tubepilot_access_token', data.access);
+    localStorage.setItem('tubepilot_refresh_token', data.refresh);
+  }
+  return data;
+}
+
+export async function registerUser(payload: {
+  username: string;
+  email: string;
+  password: string;
+  organization_name?: string;
+}): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/auth/register/`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const msg = err.username?.[0] || err.email?.[0] || err.password?.[0] || err.detail || 'Registration failed.';
+    throw new Error(msg);
+  }
+  return await res.json();
+}
+
+export async function logoutUser(): Promise<void> {
+  try {
+    const refresh = typeof window !== 'undefined' ? localStorage.getItem('tubepilot_refresh_token') : null;
+    if (refresh) {
+      await fetchWithTimeout(`${API_BASE}/auth/logout/`, {
+        method: 'POST',
+        body: JSON.stringify({ refresh_token: refresh }),
+      });
+    }
+  } catch {
+    // Graceful logout
+  } finally {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('tubepilot_access_token');
+      localStorage.removeItem('tubepilot_refresh_token');
+      localStorage.removeItem('tubepilot_org_id');
+    }
+  }
+}
+
+export async function getAuthProfile(): Promise<any> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/accounts/me/`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function getUserOrganizations(): Promise<any[]> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/accounts/organizations/`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function createOrganizationWorkspace(name: string): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/accounts/organizations/`, {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.name?.[0] || err.detail || 'Failed to create workspace');
+  }
+  return await res.json();
+}
+
+export async function getOrganizationMembers(orgId: string): Promise<any[]> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/accounts/organizations/${orgId}/members/`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function inviteOrganizationMember(
+  orgId: string,
+  payload: { username_or_email: string; role: string; can_approve_videos?: boolean }
+): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/accounts/organizations/${orgId}/members/`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || err.username_or_email?.[0] || 'Failed to invite member');
+  }
+  return await res.json();
 }
