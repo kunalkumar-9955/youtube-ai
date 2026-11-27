@@ -23,9 +23,11 @@
 TubePilot AI's core local architecture is genuinely functional, robust, secure, and integrated. All 111 backend tests pass, all 10 Phase 8 E2E scenarios pass, real MP4 videos and thumbnails synthesize cleanly via FFmpeg, PostgreSQL 18 backup/restore matches 100%, and multi-tenant data isolation is mathematically enforced at the ORM layer.
 
 However, in accordance with strict auditing standards, this release is classified as **`VERIFIED WITH LIMITATIONS`** rather than unconditional release because:
-1. **Local LLM Inference is in Fallback Mode:** The Ollama daemon is not installed on the host machine (`shutil.which('ollama') == None`, port 11434 closed). The AI pipeline functions via deterministic heuristic fallback (`is_real_ai: False`) rather than live local neural reasoning.
+1. **Local LLM Inference is in Fallback Mode:** The Ollama daemon is not installed on the host machine (`shutil.which('ollama') == None`, port 11434 closed). The AI pipeline functions via deterministic heuristic fallback (`is_real_ai: False`) returning valid schema templates rather than live local neural reasoning.
 2. **YouTube API Live Upload is Awaiting User Credentials:** Google OAuth client keys are unconfigured in `.env`, causing the publishing gateway to operate in safe offline simulated mode.
-3. **Neural Voice Requires Network Connectivity:** EdgeTTS relies on active outbound WebSocket connectivity to Microsoft endpoints; pure offline audio uses the local PCM wave fallback.
+3. **Neural Voice Requires Network Connectivity:** EdgeTTS relies on active outbound WebSocket connectivity to Microsoft endpoints; pure offline audio uses the local PCM wave fallback, which is an audio tone generator, not neural speech.
+4. **Video Output Format:** Rendered videos consist of static storyboard visual cue cards synchronized with audio tracks, not generative 3D/character motion animation.
+5. **YouTube Quota Granularity:** YouTube Data API v3 allocates 10,000 units/day by default. While `videos.insert` costs 1,600 units, search (100 units), reads (1 unit), and comment operations consume quota dynamically.
 
 ---
 

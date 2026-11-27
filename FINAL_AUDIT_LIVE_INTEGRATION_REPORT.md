@@ -29,11 +29,13 @@ Every test and live execution is classified strictly into one of the following c
   - Logout & Blacklist (`auth_logout`): Blacklisted refresh token; subsequent refresh attempts failed with HTTP 401.
 - **Execution Classification:** **REAL LOCAL EXECUTION**
 
-### 2.2 Local AI Inference (Ollama)
+### 2.2 Local AI Inference (Ollama vs Deterministic Fallback)
 - **Method:** Probed port 11434 and inspected Ollama process.
 - **Observed Result:** Port 11434 closed; `ollama.exe` not installed on host.
 - **Provider Status:** `get_ai_provider()` detected offline Ollama daemon and activated `FallbackAIProvider`.
-- **Heuristic Quality:** Fallback outputs satisfy Pydantic models (`ResearchReport`, `TopicAngles`, `ScriptOutput`, `QualityReviewResult`) with `is_real_ai: False` disclosure.
+- **Crucial Distinction (Real vs Fallback):**
+  - **Real Ollama Inference:** Would execute on-device neural model weights (e.g. `qwen2.5:3b`) via local HTTP API on port 11434, yielding creative, non-deterministic completions.
+  - **Fallback Mode:** `FallbackAIProvider` is a deterministic Python simulation engine returning structured, hardcoded templates that strictly satisfy Pydantic models (`ResearchReport`, `TopicAngles`, `ScriptOutput`, `QualityReviewResult`) with `is_real_ai: False` disclosure. It verifies schema contracts, but does **not** perform real neural reasoning.
 - **Execution Classification:** **BLOCKED (Live Ollama) / OFFLINE FALLBACK (Local Pipeline Functional)**
 
 ### 2.3 Voice & Audio Synthesis
@@ -42,6 +44,9 @@ Every test and live execution is classified strictly into one of the following c
   - English Narration (`en-US-ChristopherNeural`): Synthesized 4.37s MP3 audio (26,208 bytes) via EdgeTTS network service.
   - Hindi Narration (`hi-IN-MadhurNeural`): Synthesized 4.08s MP3 audio (24,480 bytes) via EdgeTTS network service.
   - Offline Synthesizer (`OfflineFallbackAudioEngine`): Synthesized 2.0s PCM WAV audio (88,244 bytes) purely locally without network.
+- **Crucial Distinction (Online Neural vs Offline WAV):**
+  - **EdgeTTS:** Relies on an active internet connection to Microsoft Azure Cognitive Services. It provides production-quality natural neural speech synthesis at zero subscription cost, but is **not** truly offline.
+  - **Offline Fallback Engine:** Pure local Python PCM WAV sine-wave generator designed to prevent pipeline execution crashes during air-gapped test runs. It is **not** equivalent neural speech synthesis.
 - **Execution Classification:** **REAL NETWORK EXECUTION (EdgeTTS) / REAL LOCAL EXECUTION (Offline Fallback)**
 
 ### 2.4 Video Synthesis & Assembly (FFmpeg)
@@ -51,13 +56,17 @@ Every test and live execution is classified strictly into one of the following c
   - `hindi_longform_sample.mp4`: 1280x720, H.264 High, AAC mono, 23.99s duration, 399.7 KB.
   - `english_shorts_sample.mp4`: 1080x1920 (9:16), H.264 High, AAC mono, 15.09s duration, 277.2 KB.
   - `hindi_shorts_sample.mp4`: 1080x1920 (9:16), H.264 High, AAC mono, 17.91s duration, 303.5 KB.
-- **Visual Nature:** The videos are composed of high-contrast static storyboard cards with director visual cues, narration lower-thirds, and synchronized audio. They are **not** animated character/3D motion video.
+- **Crucial Distinction (Storyboard Cue Slides vs Motion Animation):**
+  - **Rendered Format:** The video output consists of high-contrast static storyboard cue slides (Pillow cards with gradient backdrops, director visual cues, narration lower-thirds, and timing bars) stitched with EdgeTTS audio tracks into valid H.264/AAC MP4 containers.
+  - **What It Is NOT:** The video engine does **not** render 3D character animation, keyframed motion graphics, or generative AI diffusion video clips.
 - **Execution Classification:** **REAL LOCAL EXECUTION**
 
-### 2.5 YouTube Data & Analytics API
+### 2.5 YouTube Data & Analytics API (Simulated vs Authenticated Upload)
 - **Method:** Inspected `.env` credentials and `YouTubeUploadEngine.execute_upload()`.
 - **Observed Result:** `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` are not configured in `.env`.
-- **Engine Behavior:** Upload engine cleanly falls back to safe offline simulation (`sim_yt_...`) and logs explicit notice to `PublishingAuditLog`. Zero public uploads occurred.
+- **Crucial Distinction (Simulated vs Real Upload):**
+  - **Simulated Upload (Current State):** When Google OAuth credentials are empty, `YouTubeUploadEngine` assigns a synthetic identifier (`sim_yt_...`) and writes local records to `PublishingAuditLog`. Zero network packets are sent to Google servers.
+  - **Live Authenticated Upload:** Requires valid Google OAuth credentials. When present, `YouTubeUploadEngine` initializes a resumable upload session (`INIT_UPLOAD_URL = https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable`) and streams the binary video chunks over HTTPS.
 - **Execution Classification:** **BLOCKED (Live API) / SIMULATED EXECUTION (Local Pipeline Functional)**
 
 ### 2.6 Human Approval Gate & Invariant Gating

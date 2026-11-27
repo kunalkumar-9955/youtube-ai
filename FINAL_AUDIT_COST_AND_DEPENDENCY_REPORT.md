@@ -41,20 +41,25 @@ It does **NOT** and cannot satisfy Definition B because third-party platforms (G
 
 ### 3.1 Microsoft EdgeTTS
 - **Cost:** Free (no API key, account, or billing credit card required).
-- **Network Dependency:** **YES.** EdgeTTS transmits speech requests to Microsoft cloud endpoints over WebSocket. It cannot synthesize neural voices in an air-gapped offline environment.
-- **Offline Behavior:** If offline, the platform automatically switches to `OfflineFallbackAudioEngine`, generating pure local PCM wave audio.
+- **Network Dependency:** **YES (Online Service).** EdgeTTS transmits speech synthesis requests over WebSockets to Microsoft Azure Cognitive Speech endpoints (`speech.platform.bing.com`). It is **not** truly offline.
+- **Offline Behavior & Distinction:** If internet access is unavailable, the platform automatically switches to `OfflineFallbackAudioEngine`. **Important distinction:** The offline fallback is a pure local Python PCM WAV tone synthesizer (using `wave` and `math.sin`) designed to prevent pipeline crashes during isolated offline testing; it is **not** equivalent neural speech synthesis.
 
-### 3.2 YouTube Data API v3 Quotas
-- **Cost:** Free tier provided by Google.
-- **Limitation:** Standard free project quota is **10,000 units per day**.
-  - A video upload costs 1,600 units.
-  - Reading a channel costs 1 unit.
-  - Adding a comment reply costs 50 units.
-- **Impact:** A single channel can upload at most 6 videos per day on the default free quota before rate limiting.
-- **Mitigation:** TubePilot AI implements aggressive caching of channel metadata and analytics snapshots to conserve quota.
+### 3.2 YouTube Data API v3 Quotas & Granular Method Costs
+- **Cost:** Free tier provided by Google Cloud.
+- **Project Quota Configuration:** Standard default project quota is **10,000 units per day**, though developers can request higher project-specific quotas from Google.
+- **Method-Specific Quota Breakdown (Official Google API Documentation):**
+  - `videos.insert` (Uploading a video): **1,600 units** per invocation.
+  - `search.list` (Keyword and competitor research): **100 units** per invocation.
+  - `commentThreads.insert` / `comments.insert` (Posting community replies): **50 units** per invocation.
+  - `channels.list` / `videos.list` / `playlists.list` (Metadata reads): **1 unit** per call.
+  - `youtubeAnalytics.reports.query` (Analytics API): Operates under separate daily requests quotas.
+- **Accurate Quota Impact:** It is inaccurate to state that a 10,000-unit quota "automatically equals six uploads per day." If an application performs channel reads (1 unit), research searches (100 units), and comment replies (50 units), the remaining quota for `videos.insert` (1,600 units) will vary accordingly. If zero search/comment calls are made, 10,000 / 1,600 allows up to 6 video uploads in a 24-hour cycle.
 
-### 3.3 Host Hardware Resource Demands
-- Running local AI inference (`qwen2.5:3b`) requires an NVIDIA GPU with at least 4 GB VRAM (e.g., RTX 4050) and 16 GB of host system RAM.
+### 3.3 Host Hardware Resource Demands: CPU vs GPU Inference
+- **CPU Inference Support:** Ollama and its underlying `llama.cpp` runtime support **pure CPU inference** via AVX2 / AVX-512 instructions. An NVIDIA GPU is **not** an absolute prerequisite.
+- **Hardware Profile Comparison:**
+  - **CPU-Only Mode (Minimum):** Requires a modern multi-core x86 CPU (4+ physical cores) and 8–16 GB of system RAM. Generation speed for a 3B model (e.g., `qwen2.5:3b`) ranges between **8 and 15 tokens/second**, which is viable for background batch script generation.
+  - **GPU Accelerated Mode (Recommended):** An NVIDIA GPU with 4+ GB VRAM (e.g., RTX 4050/3060) with CUDA acceleration enables generation speeds of **40 to 80+ tokens/second** and frees host CPU/RAM for concurrent video rendering.
 
 ---
 
