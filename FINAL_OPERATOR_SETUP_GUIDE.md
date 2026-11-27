@@ -53,7 +53,10 @@ python manage.py createsuperuser
 
 ## 3. Local Redis TCP Broker & Celery Worker Startup
 
-TubePilot AI includes a pure-Python Redis TCP wire protocol daemon (`fakeredis.TcpFakeServer`), eliminating any need for WSL, Docker, or paid cloud Redis instances on Windows.
+TubePilot AI includes a pure-Python in-memory Redis TCP wire protocol emulator (`fakeredis.TcpFakeServer`), eliminating any need for WSL, Docker, or paid cloud Redis instances during local development and testing.
+
+> [!NOTE]
+> `fakeredis.TcpFakeServer` is an **in-memory emulator**, NOT a genuine Redis 7 production daemon. It holds queues and cache in RAM and lacks RDB snapshots, AOF journaling, or restart recovery. For production deployments requiring persistence across machine reboots, install genuine Redis 7 via WSL2 (`sudo apt install redis-server`), Memurai for Windows (`https://www.memurai.com/`), or Docker (`docker run -d -p 6379:6379 redis:7-alpine redis-server --appendonly yes`).
 
 ### Step 3.1: Start Redis Broker Daemon (Port 6379)
 Open Terminal 1:
@@ -68,6 +71,7 @@ Open Terminal 2:
 ```powershell
 cd E:\Youtube AI\backend
 python -m celery -A tubepilot worker -l info -P solo --without-gossip --without-mingle
+```
 ```
 *Expected Output:*
 ```text
@@ -180,19 +184,17 @@ Restart Django backend. TubePilot AI will now display `status: ready` on the OAu
 
 ---
 
-## 9. YouTube API Enablement & Quota Granularity
+## 9. YouTube API Enablement & Quota Buckets
 
 ### Quota Structure (Official Google Specifications):
-- Default Project Quota: **10,000 units per day** (resets at midnight Pacific Time).
-- Method Costs:
-  - `videos.insert` (Uploading video file): **1,600 units**.
-  - `search.list` (Keyword/competitor search): **100 units**.
-  - `commentThreads.insert` / `comments.insert` (Posting reply): **50 units**.
-  - `channels.list` / `videos.list` (Metadata reads): **1 unit**.
-  - `youtubeAnalytics.reports.query` (Analytics): Separate requests quota.
-- **Quota Management Strategy:**
-  - TubePilot AI caches channel analytics for 24 hours to conserve quota.
-  - If zero search queries are executed, a single project can upload up to 6 videos in a 24-hour cycle on default quota. For higher volume, request a free quota extension in Google Cloud Console.
+Google Cloud Console manages YouTube Data API v3 quotas using separate daily buckets:
+- **`videos.insert` (Uploading video file):** **100 calls per day** (dedicated upload bucket).
+- **`search.list` (Keyword/competitor search):** **100 calls per day** (dedicated search bucket).
+- **Other Read & Write Endpoints:** **10,000 units per day combined pool** (`channels.list`, `videos.list` consume 1 unit each; comment threads consume 50 units each).
+- **`youtubeAnalytics.reports.query`:** Operates under a separate Analytics requests quota.
+
+> [!IMPORTANT]
+> **Check Actual Project Limits in Google Cloud Console:** Operators must inspect their specific project limits at `https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas` because Google assigns and adjusts quotas based on project verification status, account age, and quota extension requests. Do not assume default limits apply to all accounts.
 
 ---
 

@@ -19,8 +19,9 @@
 | **DEF-002** | LIMITATION | AI Engine | Ollama LLM / SLM | **OPEN / BY DESIGN** | Ollama binary not installed on host machine; port 11434 unreachable. | System cleanly falls back to deterministic `FallbackAIProvider` / rule-based engines. Operator must install Ollama binary. |
 | **DEF-003** | LIMITATION | Publishing | Google OAuth 2.0 | **OPEN / BY DESIGN** | Google Client ID and Secret unpopulated in `backend/.env`. | System falls back to `sim_yt_` publishing simulation mode; prevents unauthorized external egress. |
 | **DEF-004** | ENHANCEMENT | Frontend CI | ESLint Configuration | **DOCUMENTED** | `npm run lint` missing `eslint` dependency in `frontend/package.json`. | Production build `npm run build` succeeds (26/26 pages static generation passed). Add `eslint` to `devDependencies` in next sprint. |
-| **DEF-005** | LIMITATION | Speech Synthesis | EdgeTTS Audio | **OPEN / BY DESIGN** | EdgeTTS requires active Internet connection to contact Microsoft Azure speech endpoints. | System automatically invokes `OfflineFallbackAudioEngine` (local PCM WAV generation) if network fails. |
+| **DEF-005** | LIMITATION | Speech Synthesis | EdgeTTS Audio | **OPEN / BY DESIGN** | EdgeTTS is a closed proprietary cloud service (Microsoft Azure WebSocket) requiring active internet. | System automatically invokes `OfflineFallbackAudioEngine` (local PCM WAV generation) if network fails. Future terms/pricing not guaranteed. |
 | **DEF-006** | LIMITATION | Storage / Media | Storyboard Slides | **OPEN / BY DESIGN** | Generated videos are synchronized MP4 slideshows with Ken Burns effects, not 3D CGI or character motion animation. | Clearly documented in user manual and architectural documentation. Full compliance with YouTube presentation standards. |
+| **DEF-007** | LIMITATION | Task Broker | Redis Emulator | **OPEN / BY DESIGN** | Current task broker runs `fakeredis.TcpFakeServer` in RAM. Genuine Redis 7 is not installed on host. | In-memory emulator operates Celery reliably for local dev/testing. Documented genuine Redis 7 setup via WSL2, Memurai, or Docker for production persistence. |
 
 ---
 
