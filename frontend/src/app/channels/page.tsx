@@ -152,8 +152,14 @@ export default function ChannelsPage() {
               {/* Channel Header */}
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-red-600/10 border border-red-500/20 flex items-center justify-center text-red-500 font-bold shrink-0">
-                    {channel.title.charAt(0)}
+                  <div className="w-10 h-10 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0 overflow-hidden">
+                    {channel.thumbnail_url ? (
+                      <img src={channel.thumbnail_url} alt={channel.title} className="w-full h-full object-cover" />
+                    ) : (
+                      <div className="w-full h-full bg-red-600/10 flex items-center justify-center text-red-500 font-bold">
+                        {channel.title.charAt(0)}
+                      </div>
+                    )}
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-white line-clamp-1">{channel.title}</h3>

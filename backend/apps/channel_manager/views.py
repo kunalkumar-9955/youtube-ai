@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.decorators import action
 from django.shortcuts import get_object_or_404
 from apps.core.utils import get_request_organization
+from apps.core.permissions import IsTenantMember
 from apps.channels.models import YouTubeChannel
 from .models import YouTubeOAuthConnection, ChannelSnapshot, ChannelConfig
 from .serializers import (
@@ -22,7 +23,7 @@ class ChannelManagerStatusView(APIView):
     Reports OAuth client configuration and channel management status.
     If Google OAuth credentials are not configured, accurately reports as BLOCKED.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsTenantMember]
 
     def get(self, request):
         is_oauth_ready = YouTubeOAuthService.is_configured()
@@ -45,7 +46,7 @@ class OAuthInitView(APIView):
     Initiates Google OAuth 2.0 authorization flow.
     Returns authorization URL and state nonce.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsTenantMember]
 
     def post(self, request):
         serializer = OAuthInitInputSerializer(data=request.data)
@@ -77,7 +78,7 @@ class OAuthCallbackView(APIView):
     """
     Handles OAuth callback code exchange and encrypts tokens at rest.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsTenantMember]
 
     def post(self, request):
         serializer = OAuthCallbackInputSerializer(data=request.data)
@@ -100,7 +101,7 @@ class OAuthDisconnectView(APIView):
     """
     Disconnects a channel's OAuth link and clears encrypted credentials.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsTenantMember]
 
     def post(self, request, channel_id):
         org = get_request_organization(request)

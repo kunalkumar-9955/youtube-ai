@@ -24,7 +24,7 @@ env_file = BASE_DIR / '.env'
 if not env_file.exists():
     env_file = BASE_DIR.parent / '.env'
 if env_file.exists():
-    environ.Env.read_env(env_file)
+    environ.Env.read_env(env_file, overwrite=True)
 
 # Core Settings
 ENVIRONMENT = env('ENVIRONMENT')

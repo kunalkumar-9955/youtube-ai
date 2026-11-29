@@ -16,11 +16,14 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeout 
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeout);
   try {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('tubepilot_access_token') : null;
+    const authHeader = token ? { 'Authorization': `Bearer ${token}` } : {};
     const res = await fetch(url, {
       ...options,
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
+        ...authHeader,
         ...options.headers,
       },
     });

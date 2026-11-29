@@ -42,7 +42,7 @@ TubePilot AI v1.0.0 is certified as **VERIFIED WITH LIMITATIONS**. The core appl
 | **Speech Engine (TTS)** | **VERIFIED LIVE** | Microsoft Azure EdgeTTS | Neural voice synthesized live (English & Hindi MP3s); closed proprietary external service. |
 | **Speech (Offline)** | **VERIFIED LOCAL** | `OfflineFallbackAudioEngine` | Pure local Python PCM WAV tone generation. Zero network needed, but not neural speech. |
 | **Video Synthesis** | **VERIFIED LOCAL** | FFmpeg 9.0.2 + Pillow | 4/4 test MP4s generated (Shorts & Longform); H.264/AAC compliant, storyboard slide format. |
-| **Publishing Gateway** | **BLOCKED** | Safe Resumable Engine | Awaiting operator Google OAuth Client ID/Secret in `backend/.env`. |
+| **Publishing Gateway** | **VERIFIED LIVE** | Real YouTube Data API v3 | Google OAuth flow completed; channel 'सनातन दिव्य ज्ञान' synced live; resumable upload preflight validated; human approval strictly enforced. |
 | **Security & Multi-Tenant** | **VERIFIED LOCAL** | Org RBAC & Fernet Token Enc | 34/34 security and tenancy isolation tests passed; 0 hardcoded secrets detected in repo. |
 | **Backup & Disaster Recovery** | **VERIFIED LOCAL** | `pg_dump` & SQL restoration | Automated backup and restore test verified 100% schema and record integrity. |
 

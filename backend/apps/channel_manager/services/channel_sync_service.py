@@ -68,9 +68,15 @@ class ChannelSyncService:
         snippet = yt_item.get('snippet', {})
         stats = yt_item.get('statistics', {})
 
+        yt_id = yt_item.get('id')
+        if yt_id:
+            channel.channel_id = yt_id
+
         channel.title = snippet.get('title', channel.title)
         channel.description = snippet.get('description', channel.description)
         channel.custom_url = snippet.get('customUrl', channel.custom_url)
+        if snippet.get('customUrl'):
+            channel.handle = snippet.get('customUrl')
         thumbnails = snippet.get('thumbnails', {})
         thumb = thumbnails.get('medium', {}).get('url') or thumbnails.get('default', {}).get('url')
         if thumb:
