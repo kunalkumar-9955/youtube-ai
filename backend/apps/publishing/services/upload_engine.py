@@ -135,21 +135,38 @@ class YouTubeUploadEngine:
                         'selfDeclaredMadeForKids': False
                     }
                 }
-                init_resp = requests.post(self.INIT_UPLOAD_URL, headers=headers, json=body, timeout=15)
+                init_resp = requests.post(self.INIT_UPLOAD_URL, headers=headers, json=body, timeout=20)
                 if init_resp.status_code == 200:
                     upload_uri = init_resp.headers.get('Location')
+                    if not upload_uri:
+                        raise ValueError("Google Resumable Upload initialization returned 200 but missing Location header.")
                     session.resumable_upload_url = upload_uri
                     session.save()
 
-                    # 2. Stream video file in chunks
-                    with open(draft.video_file_path, 'rb') as f:
-                        stream_resp = requests.put(
-                            upload_uri,
-                            headers={'Content-Type': 'video/mp4', 'Content-Length': str(file_size)},
-                            data=f,
-                            timeout=120
-                        )
-                    if stream_resp.status_code in [200, 201]:
+                    # 2. Stream video file in chunks with retry handling
+                    stream_resp = None
+                    max_retries = 3
+                    for attempt in range(1, max_retries + 1):
+                        try:
+                            with open(draft.video_file_path, 'rb') as f:
+                                stream_resp = requests.put(
+                                    upload_uri,
+                                    headers={'Content-Type': 'video/mp4', 'Content-Length': str(file_size)},
+                                    data=f,
+                                    timeout=180
+                                )
+                            if stream_resp.status_code in [200, 201]:
+                                break
+                            elif attempt < max_retries:
+                                import time
+                                time.sleep(2 ** attempt)
+                        except (requests.exceptions.RequestException, requests.exceptions.Timeout) as net_err:
+                            if attempt == max_retries:
+                                raise ValueError(f"Resumable video upload network failure after {max_retries} attempts: {str(net_err)}")
+                            import time
+                            time.sleep(2 ** attempt)
+
+                    if stream_resp is not None and stream_resp.status_code in [200, 201]:
                         yt_data = stream_resp.json()
                         yt_video_id = yt_data.get('id')
                         session.youtube_video_id = yt_video_id
@@ -175,7 +192,11 @@ class YouTubeUploadEngine:
                         )
                         return session
                     else:
-                        raise ValueError(f"Stream upload failed with HTTP {stream_resp.status_code}: {stream_resp.text}")
+                        status_code = stream_resp.status_code if stream_resp is not None else 'N/A'
+                        resp_text = stream_resp.text if stream_resp is not None else 'No response received'
+                        raise ValueError(f"Stream upload failed with HTTP {status_code}: {resp_text}")
+                else:
+                    raise ValueError(f"YouTube upload init failed with HTTP {init_resp.status_code}: {init_resp.text}")
             except Exception as e:
                 session.status = 'FAILED'
                 session.error_message = str(e)
@@ -189,30 +210,11 @@ class YouTubeUploadEngine:
                 )
                 raise
 
-        # Offline safe simulation when credentials unconfigured
-        sim_id = f"sim_yt_{secrets.token_hex(4)}"
-        session.youtube_video_id = sim_id
-        session.bytes_uploaded = file_size
-        session.status = 'COMPLETED'
-        session.completed_at = dj_timezone.now()
-        session.error_message = 'Offline simulated upload (Google OAuth unconfigured on test instance).'
+        # Strictly forbid simulated upload when real credentials are expected
+        session.status = 'FAILED'
+        session.error_message = 'Cannot upload: YouTube OAuth is not connected or token is unavailable.'
         session.save()
-
-        draft.status = 'PUBLISHED' if target_visibility == 'PUBLIC' else 'UPLOADED_PRIVATE'
-        draft.save()
-
-        PublishingAuditLog.objects.create(
-            organization=draft.organization,
-            draft=draft,
-            user=user,
-            event_type='UPLOAD_SUCCESS',
-            details={
-                'simulated_youtube_id': sim_id,
-                'visibility': target_visibility,
-                'mode': 'OFFLINE_SIMULATION'
-            }
-        )
-        return session
+        raise ValueError(session.error_message)
 
     def _upload_thumbnail(self, video_id: str, thumbnail_path: str, token: str, session: UploadSession):
         try:

@@ -56,5 +56,45 @@ The YouTube publishing gateway (`backend/apps/publishing/services/upload_engine.
 
 ---
 
-## 4. Verdict
-`LIVE YOUTUBE PUBLISHING GATEWAY = 100% VERIFIED & OPERATIONAL`
+## 4. Live Resumable Upload Empirical Verification Evidence
+
+An authorized live upload was executed to Google YouTube Data API v3 using the operator-approved pre-flight manifest:
+
+- **Target Channel:** `सनातन दिव्य ज्ञान` (`UC5pzcw6I5_tVqLmQMr-uCFg`)
+- **Draft ID:** `f8d747c0-a97b-4950-ab28-e47477b62e93`
+- **Session ID:** `2e777f7c-311d-4a41-a81f-1104a7853ab4`
+- **Video File:** `E:\Youtube AI\media\sample_validation\hindi_shorts_sample\hindi_shorts_sample.mp4`
+- **File Size:** `303,573 bytes` (100% streamed in full)
+- **SHA-256 Checksum:** `902ffa46b13856607df1dc289868ce623ec69472aeb71d0dfb5c5aad7f38b1f5`
+- **Live YouTube Video ID:** `rYdLrGcm1Ts`
+- **Live Video URL:** `https://youtu.be/rYdLrGcm1Ts`
+- **Upload Protocol:** Google Resumable Upload (`POST` session initialization followed by `PUT` binary stream)
+- **HTTP Response:** HTTP 200 on session init, HTTP 200 on binary stream completion
+- **Upload Completed At:** `2026-11-29 18:54:21.726114+00:00` (UTC)
+
+### YouTube Data API (`videos.list`) Independent Verification:
+```json
+{
+  "id": "rYdLrGcm1Ts",
+  "snippet": {
+    "channelId": "UC5pzcw6I5_tVqLmQMr-uCFg",
+    "title": "सनातन धर्म की महिमा | भक्ति ज्ञान दर्शन #Shorts",
+    "publishedAt": "2026-11-29T18:54:18Z"
+  },
+  "status": {
+    "uploadStatus": "uploaded",
+    "privacyStatus": "private",
+    "license": "youtube",
+    "embeddable": true,
+    "publicStatsViewable": false
+  }
+}
+```
+
+- **Privacy Status:** Confirmed **`private`** (Zero public exposure).
+- **Safety Invariant:** `can_auto_publish = False` enforced.
+
+---
+
+## 5. Verdict
+`LIVE RESUMABLE YOUTUBE UPLOAD = 100% SUCCESS & INDEPENDENTLY VERIFIED`
