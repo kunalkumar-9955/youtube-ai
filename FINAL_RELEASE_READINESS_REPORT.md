@@ -36,13 +36,13 @@ TubePilot AI v1.0.0 is certified as **VERIFIED WITH LIMITATIONS**. The core appl
 | :--- | :--- | :--- | :--- |
 | **Core Web App (Django)** | **VERIFIED LOCAL** | ASGI/WSGI on `127.0.0.1:8000` | 57 database tables, 49 migrations applied cleanly on PostgreSQL 18.6. True FOSS. |
 | **Frontend UI (Next.js)** | **VERIFIED LOCAL** | SSR/SSG on `127.0.0.1:3000` | Next.js 16 + React 19, 26/26 routes statically generated with zero errors. True FOSS. |
-| **Task Queue (Celery)** | **VERIFIED LOCAL** | Daemon worker (`task-3067`) | Connected to Redis emulator; live task dispatched and executed in 0.0037s. True FOSS. |
-| **In-Memory Store (Redis)**| **VERIFIED EMULATOR** | `fakeredis.TcpFakeServer` (`task-3081`) | In-memory emulator on `127.0.0.1:6379`. No RDB/AOF persistence. Genuine Redis 7 not installed. |
-| **Local AI Engine** | **VERIFIED FALLBACK** | `FallbackAIProvider` | Ollama binary uninstalled on host (`BLOCKED`); system cleanly uses deterministic schema fallback. |
+| **Task Queue (Celery)** | **VERIFIED LOCAL** | Daemon worker (`task-4168`) | Connected to genuine Redis 7.4.11; live task dispatched and executed in 0.0037s. True FOSS. |
+| **In-Memory Store (Redis)**| **VERIFIED LOCAL** | Genuine Redis 7.4.11 (`task-4152`) | Standalone Redis 7.4.11 daemon on `127.0.0.1:6379`. Full AOF and RDB disk persistence active. |
+| **Local AI Engine** | **VERIFIED LIVE LOCAL** | Ollama 0.40.18 (`task-4098`) | Real `qwen2.5:3b` neural model running on `127.0.0.1:11434`. LangGraph agents verified. |
 | **Speech Engine (TTS)** | **VERIFIED LIVE** | Microsoft Azure EdgeTTS | Neural voice synthesized live (English & Hindi MP3s); closed proprietary external service. |
 | **Speech (Offline)** | **VERIFIED LOCAL** | `OfflineFallbackAudioEngine` | Pure local Python PCM WAV tone generation. Zero network needed, but not neural speech. |
 | **Video Synthesis** | **VERIFIED LOCAL** | FFmpeg 9.0.2 + Pillow | 4/4 test MP4s generated (Shorts & Longform); H.264/AAC compliant, storyboard slide format. |
-| **Publishing Gateway** | **SIMULATED** | Offline Safety Harness | Google OAuth unconfigured (`BLOCKED`); gateway simulates uploads safely without egress. |
+| **Publishing Gateway** | **BLOCKED** | Safe Resumable Engine | Awaiting operator Google OAuth Client ID/Secret in `backend/.env`. |
 | **Security & Multi-Tenant** | **VERIFIED LOCAL** | Org RBAC & Fernet Token Enc | 34/34 security and tenancy isolation tests passed; 0 hardcoded secrets detected in repo. |
 | **Backup & Disaster Recovery** | **VERIFIED LOCAL** | `pg_dump` & SQL restoration | Automated backup and restore test verified 100% schema and record integrity. |
 

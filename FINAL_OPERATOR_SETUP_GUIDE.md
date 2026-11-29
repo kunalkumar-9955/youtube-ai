@@ -51,27 +51,30 @@ python manage.py createsuperuser
 
 ---
 
-## 3. Local Redis TCP Broker & Celery Worker Startup
+## 3. Genuine Redis 7 Production Server & Celery Worker Startup
 
-TubePilot AI includes a pure-Python in-memory Redis TCP wire protocol emulator (`fakeredis.TcpFakeServer`), eliminating any need for WSL, Docker, or paid cloud Redis instances during local development and testing.
+TubePilot AI includes standalone **Redis 7.4.11 for Windows** pre-configured at `E:\Youtube AI\redis7\` with full AOF and RDB disk persistence.
 
-> [!NOTE]
-> `fakeredis.TcpFakeServer` is an **in-memory emulator**, NOT a genuine Redis 7 production daemon. It holds queues and cache in RAM and lacks RDB snapshots, AOF journaling, or restart recovery. For production deployments requiring persistence across machine reboots, install genuine Redis 7 via WSL2 (`sudo apt install redis-server`), Memurai for Windows (`https://www.memurai.com/`), or Docker (`docker run -d -p 6379:6379 redis:7-alpine redis-server --appendonly yes`).
-
-### Step 3.1: Start Redis Broker Daemon (Port 6379)
+### Step 3.1: Start Genuine Redis 7 Production Server (Port 6379)
 Open Terminal 1:
 ```powershell
-cd E:\Youtube AI
-python scripts\start-redis-server.py
+cd "E:\Youtube AI\redis7"
+.\redis-server.exe redis_production.conf
 ```
-*Expected Output:* `[Redis] TubePilot Redis Server listening on 127.0.0.1:6379...`
+*Expected Output:*
+```text
+Redis server v=7.4.11 sha=...
+Running in standalone mode
+Port: 6379
+DB loaded from append only file: ...
+Ready to accept connections tcp
+```
 
 ### Step 3.2: Start Celery Solo Worker Daemon
 Open Terminal 2:
 ```powershell
-cd E:\Youtube AI\backend
+cd "E:\Youtube AI\backend"
 python -m celery -A tubepilot worker -l info -P solo --without-gossip --without-mingle
-```
 ```
 *Expected Output:*
 ```text
@@ -82,21 +85,28 @@ celery@HOSTNAME ready.
 
 ---
 
-## 4. Ollama Local AI Installation & Model Download
+## 4. Local Ollama AI Server & Model Management
 
-### Step 4.1: Install Ollama
-Download and run the official Windows installer:
-- Official Installer: [https://ollama.com/download/OllamaSetup.exe](https://ollama.com/download/OllamaSetup.exe)
-- Or run the automated script (requires elevation):
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File scripts\install-ollama.ps1
-  ```
+Ollama is installed at `E:\Ollama\` with persistent models stored at `E:\Ollama\models\`.
 
-### Step 4.2: Pull Configured Model (`qwen2.5:3b`)
+### Step 4.1: Start Ollama Service Daemon (Port 11434)
+Open Terminal 3:
 ```powershell
-ollama run qwen2.5:3b
+$env:OLLAMA_MODELS = "E:\Ollama\models"
+$env:OLLAMA_LLM_LIBRARY = "cpu_avx2"
+& "E:\Ollama\ollama.exe" serve
 ```
-*Hardware note:* `qwen2.5:3b` operates on pure CPU (8–15 tokens/sec) or with NVIDIA CUDA acceleration (40–80+ tokens/sec).
+*Expected Output:* `Listening on 127.0.0.1:11434 (version 0.40.18)`
+
+### Step 4.2: Verify Configured Model (`qwen2.5:3b`)
+```powershell
+& "E:\Ollama\ollama.exe" list
+```
+*Expected Output:*
+```text
+NAME          ID              SIZE      MODIFIED
+qwen2.5:3b    357c53fb659c    1.9 GB    ...
+```
 
 ---
 

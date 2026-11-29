@@ -205,6 +205,11 @@ CELERY_TIMEZONE = TIME_ZONE
 # TubePilot Specific Policy
 ENFORCE_HUMAN_APPROVAL = env('ENFORCE_HUMAN_APPROVAL')
 
+# Google OAuth & YouTube Data API
+GOOGLE_OAUTH_CLIENT_ID = env('GOOGLE_OAUTH_CLIENT_ID', default='')
+GOOGLE_OAUTH_CLIENT_SECRET = env('GOOGLE_OAUTH_CLIENT_SECRET', default='')
+YOUTUBE_API_KEY = env('YOUTUBE_API_KEY', default='')
+
 # Structured Logging Configuration
 LOGGING = {
     'version': 1,

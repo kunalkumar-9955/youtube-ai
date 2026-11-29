@@ -85,3 +85,7 @@ desktop.ini
 backups/
 *.sql
 *.dump
+
+# Local Redis 7 Binaries & Data
+redis7/
+
