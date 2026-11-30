@@ -22,16 +22,6 @@ def execute_research_workflow_task(self, topic_id, organization_id):
     TaskLifecycleManager.start_task(task_id)
 
     logger.info("Executing async research workflow for topic %s, org %s", topic_id, organization_id)
-    
-    # Dynamic reload to ensure worker has latest agent logic and models in long-running processes
-    import sys, importlib
-    for mod_name in list(sys.modules.keys()):
-        if mod_name.startswith('apps.ai_engine') or mod_name.startswith('apps.research'):
-            try:
-                importlib.reload(sys.modules[mod_name])
-            except Exception:
-                pass
-
     # Import inside task to ensure clean Celery serialization
     from apps.ai_engine.workflows.graph import run_full_pipeline
     from apps.research.models import ResearchTopic
