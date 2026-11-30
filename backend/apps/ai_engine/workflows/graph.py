@@ -138,6 +138,12 @@ def run_full_pipeline(topic_title: str, organization_id: str, language: str = 'e
                         title=f"{org.name} Channel",
                         human_approval_required=True
                     )
+                review = final_state.get('review_result') or {}
+                is_passed = review.get('passed', True) and final_state.get('status') != 'REVISION_NEEDED'
+
+                draft_status = 'PENDING_APPROVAL' if is_passed else 'REJECTED'
+                rejection_reason = review.get('notes', '') if not is_passed else ''
+
                 VideoDraft.objects.create(
                     organization=org,
                     channel=channel,
@@ -145,7 +151,8 @@ def run_full_pipeline(topic_title: str, organization_id: str, language: str = 'e
                     script=script_data.get('full_script_text', ''),
                     description=f"Generated script for {topic_title}. Format: {script_data.get('format')}",
                     tags=['ai', 'tubepilot', language],
-                    status='PENDING_APPROVAL' # Ready for human sign-off!
+                    status=draft_status, # Enforces quality gate!
+                    rejection_reason=rejection_reason
                 )
     except Exception as e:
         logger.exception("Error persisting workflow results: %s", e)

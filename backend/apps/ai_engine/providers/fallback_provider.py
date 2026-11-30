@@ -26,6 +26,15 @@ class FallbackAIProvider(BaseAIProvider):
         }
 
     def _extract_topic(self, prompt: str) -> str:
+        m = re.search(r"विषय\s*\(Topic\):\s*([^\n\r]+)", prompt, re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+        m = re.search(r"वीडियो\s*शीर्षक\s*\(Title\):\s*([^\n\r]+)", prompt, re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+        m = re.search(r"Script\s*Title:\s*([^\n\r]+)", prompt, re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
         m = re.search(r"topic\s*['\"]([^'\"]+)['\"]", prompt, re.IGNORECASE)
         if m:
             return m.group(1).strip()
@@ -111,38 +120,53 @@ class FallbackAIProvider(BaseAIProvider):
                     ]
                 }
             elif 'ScriptOutput' in (system_prompt or ''):
+                if is_hindi:
+                    hook_text = f"क्या आप जानते हैं कि {topic} के पीछे का वास्तविक और गहरा पौराणिक रहस्य क्या है?"
+                    storyline_text = f"{topic} के प्राचीन संदर्भ, आध्यात्मिक प्रतीक और लोक मान्यताओं का प्रामाणिक विश्लेषण।"
+                    scene1_narr = f"हर हर महादेव। सनातन धर्म में {topic} केवल कथाएँ नहीं हैं, बल्कि इनके पीछे छुपा है सृष्टि और जीवन का शाश्वत दर्शन।"
+                    scene2_narr = "पौराणिक ग्रंथों और मान्यताओं के अनुसार, इन रहस्यों को समझकर हम भारतीय संस्कृति के मूल तत्व और भक्ति मार्ग को आत्मसात कर सकते हैं।"
+                    cta_text = "यदि आपको यह आध्यात्मिक विश्लेषण पसंद आया, तो वीडियो को लाइक करें, कमेंट में हर हर महादेव लिखें और चैनल को सब्सक्राइब करें।"
+                    full_text = (
+                        f"{hook_text}\n\n"
+                        f"{scene1_narr}\n\n"
+                        f"{scene2_narr}\n\n"
+                        f"{cta_text}"
+                    )
+                else:
+                    hook_text = f"Why {topic} matters more than ever in 2026."
+                    storyline_text = f"A structured journey unpacking the core principles of {topic}."
+                    scene1_narr = f"Welcome back. Today we are diving deep into {topic}."
+                    scene2_narr = f"Understanding the key elements of {topic} is critical for real results."
+                    cta_text = "Subscribe for more deep dives and leave your thoughts below."
+                    full_text = (
+                        f"{hook_text}\n\n"
+                        f"{scene1_narr}\n\n"
+                        f"{scene2_narr}\n\n"
+                        f"{cta_text}"
+                    )
+
                 mock_json = {
                     "title": topic,
                     "language": "hi" if is_hindi else "en",
-                    "format": "LONG_FORM",
-                    "hook": f"क्या आप जानते हैं कि {topic} के पीछे का वास्तविक रहस्य क्या है?" if is_hindi else f"Why {topic} matters more than ever in 2026.",
-                    "storyline": f"{topic} के गूढ़ अर्थ, पौराणिक संदर्भ और आधुनिक जीवन के लिए उनके महत्व की यात्रा।" if is_hindi else f"A structured journey unpacking the core principles of {topic}.",
+                    "format": "SHORTS" if "Shorts" in prompt else "LONG_FORM",
+                    "hook": hook_text,
+                    "storyline": storyline_text,
                     "scenes": [
                         {
                             "scene_number": 1,
-                            "visual_cue": "रहस्यमयी पृष्ठभूमि और दिव्य प्रतीकों का दृश्य।" if is_hindi else "Opening cinematic visual cue.",
-                            "narration": f"सनातन परंपरा में {topic} केवल कथाएँ नहीं हैं, बल्कि इनके पीछे छुपा है सृष्टि और चेतना का गहरा रहस्य।" if is_hindi else f"Welcome back. Today we are diving deep into {topic}.",
+                            "visual_cue": "दिव्य पृष्ठभूमि और पवित्र प्रतीकों का दृश्य।" if is_hindi else "Opening cinematic visual cue.",
+                            "narration": scene1_narr,
                             "estimated_duration_sec": 15
                         },
                         {
                             "scene_number": 2,
-                            "visual_cue": "पौराणिक संदर्भ और प्राचीन ग्रंथों के चित्रण।" if is_hindi else "Diagram highlighting core concepts.",
-                            "narration": "प्राचीन ऋषियों ने इन प्रतीकों के माध्यम से जीवन के सर्वोच्च दर्शन को समझाया है।" if is_hindi else f"Understanding the key elements of {topic} is critical for real results.",
-                            "estimated_duration_sec": 30
+                            "visual_cue": "प्राचीन शास्त्रों और ऐतिहासिक स्थलों का चित्रण।" if is_hindi else "Diagram highlighting core concepts.",
+                            "narration": scene2_narr,
+                            "estimated_duration_sec": 25
                         }
                     ],
-                    "call_to_action": "यदि आपको यह जानकारी ज्ञानवर्धक लगी, तो सनातन दिव्य ज्ञान को सब्सक्राइब करें और इस वीडियो को शेयर करें।" if is_hindi else "Subscribe for more deep dives and leave your thoughts below.",
-                    "full_script_text": (
-                        f"क्या आप जानते हैं कि {topic} के पीछे का वास्तविक रहस्य क्या है?\n\n"
-                        f"सनातन परंपरा में {topic} केवल कथाएँ नहीं हैं, बल्कि इनके पीछे छुपा है सृष्टि और चेतना का गहरा रहस्य।\n\n"
-                        f"प्राचीन ऋषियों ने इन प्रतीकों के माध्यम से जीवन के सर्वोच्च दर्शन को समझाया है।\n\n"
-                        f"यदि आपको यह जानकारी ज्ञानवर्धक लगी, तो सनातन दिव्य ज्ञान को सब्सक्राइब करें और इस वीडियो को शेयर करें।"
-                    ) if is_hindi else (
-                        f"Why {topic} matters more than ever in 2026.\n\n"
-                        f"Welcome back. Today we are diving deep into {topic}.\n\n"
-                        f"Understanding the key elements of {topic} is critical for real results.\n\n"
-                        f"Subscribe for more deep dives and leave your thoughts below."
-                    )
+                    "call_to_action": cta_text,
+                    "full_script_text": full_text
                 }
             elif 'QualityReviewResult' in (system_prompt or ''):
                 mock_json = {

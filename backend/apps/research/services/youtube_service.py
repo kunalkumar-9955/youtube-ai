@@ -105,28 +105,53 @@ class YouTubeResearchService:
         # Offline Heuristic Mode: API Key is missing.
         # Explicitly tag as HEURISTIC_ESTIMATION and DO NOT invent fake metrics.
         logger.info("YOUTUBE_API_KEY unconfigured; returning synthetic offline topic seeds for query: %s", query)
-        synthetic_seeds = [
-            {
-                'title': f"{query}: Conceptual Architecture & Design Patterns",
-                'channel_title': "Local Development Studio (Simulated)",
-                'published_at': None,
-                'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
-                'source_type': 'HEURISTIC_ESTIMATION',
-                'view_count': 0, # Truthful: view count is unknown without API access
-                'relevance_score': 0.85,
-                'is_real_data': False,
-            },
-            {
-                'title': f"{query} Crash Course (Zero Cost Guide)",
-                'channel_title': "Community Open Source (Simulated)",
-                'published_at': None,
-                'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
-                'source_type': 'HEURISTIC_ESTIMATION',
-                'view_count': 0, # Truthful: view count is unknown without API access
-                'relevance_score': 0.80,
-                'is_real_data': False,
-            }
-        ]
+        is_hindi = any('\u0900' <= c <= '\u097f' for c in query)
+        if is_hindi:
+            synthetic_seeds = [
+                {
+                    'title': f"{query} — सम्पूर्ण प्रामाणिक पौराणिक कथा एवं रहस्य",
+                    'channel_title': "सनातन ज्ञान दर्शन (Simulated)",
+                    'published_at': None,
+                    'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
+                    'source_type': 'HEURISTIC_ESTIMATION',
+                    'view_count': 0,
+                    'relevance_score': 0.90,
+                    'is_real_data': False,
+                },
+                {
+                    'title': f"{query}: धार्मिक मान्यताएं और आध्यात्मिक महत्व",
+                    'channel_title': "दिव्य अध्यात्म मंच (Simulated)",
+                    'published_at': None,
+                    'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
+                    'source_type': 'HEURISTIC_ESTIMATION',
+                    'view_count': 0,
+                    'relevance_score': 0.85,
+                    'is_real_data': False,
+                }
+            ]
+        else:
+            synthetic_seeds = [
+                {
+                    'title': f"{query}: Complete Overview & Key Insights",
+                    'channel_title': "Creator Education Studio (Simulated)",
+                    'published_at': None,
+                    'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
+                    'source_type': 'HEURISTIC_ESTIMATION',
+                    'view_count': 0, # Truthful: view count is unknown without API access
+                    'relevance_score': 0.85,
+                    'is_real_data': False,
+                },
+                {
+                    'title': f"{query} Masterclass & Practical Guide",
+                    'channel_title': "Community Open Source (Simulated)",
+                    'published_at': None,
+                    'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
+                    'source_type': 'HEURISTIC_ESTIMATION',
+                    'view_count': 0, # Truthful: view count is unknown without API access
+                    'relevance_score': 0.80,
+                    'is_real_data': False,
+                }
+            ]
         return {
             'data_origin': 'HEURISTIC_ESTIMATION',
             'is_real_data': False,

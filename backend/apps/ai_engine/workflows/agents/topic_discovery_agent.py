@@ -19,19 +19,37 @@ def topic_discovery_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
     insights = report.get('core_insights', [])
     audience = report.get('target_audience', 'General audience')
 
+    lang = state.get('target_language', 'en')
+    is_hindi = lang == 'hi' or any('\u0900' <= c <= '\u097f' for c in state['topic_title'])
+
     provider = get_ai_provider()
-    prompt = (
-        f"Topic: {state['topic_title']}\n"
-        f"Audience: {audience}\n"
-        f"Insights: {'; '.join(insights)}\n\n"
-        f"Formulate 3 high-converting, non-cliché video angles with compelling hook concepts."
-    )
+    if is_hindi:
+        system_instruction = (
+            "You are an expert YouTube Packaging & Concept Strategist specializing in Hindi cultural and educational content. "
+            "All output titles, hooks, and rationales MUST be in natural, culturally respectful Devanagari Hindi. "
+            "Strictly avoid literal machine translations, English loan words, or business jargon like 'ग्राहक' or 'चैरिटी'."
+        )
+        prompt = (
+            f"विषय (Topic): {state['topic_title']}\n"
+            f"लक्षित दर्शक (Target Audience): {audience}\n"
+            f"मुख्य अंतर्दृष्टि (Key Insights): {'; '.join(insights)}\n\n"
+            f"इस विषय पर 3 अत्यधिक आकर्षक, प्रामाणिक और उच्च-रिटेंशन वाले वीडियो एंगल्स (Video Angles) तैयार करें। "
+            f"प्रत्येक एंगल का शीर्षक और हुक पूरी तरह शुद्ध, स्वाभाविक देवनागरी हिंदी में होना चाहिए।"
+        )
+    else:
+        system_instruction = "You are a Master YouTube Packaging & Concept Strategist."
+        prompt = (
+            f"Topic: {state['topic_title']}\n"
+            f"Audience: {audience}\n"
+            f"Insights: {'; '.join(insights)}\n\n"
+            f"Formulate 3 high-converting, non-cliché video angles with compelling hook concepts."
+        )
 
     try:
         angles: TopicAngles = provider.generate_structured(
             prompt=prompt,
             schema=TopicAngles,
-            system_prompt="You are a Master YouTube Packaging & Concept Strategist."
+            system_prompt=system_instruction
         )
         return {
             'topic_angles': angles.model_dump(),
@@ -47,7 +65,7 @@ def topic_discovery_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
             angles: TopicAngles = fallback.generate_structured(
                 prompt=prompt,
                 schema=TopicAngles,
-                system_prompt="You are a Master YouTube Packaging & Concept Strategist."
+                system_prompt=system_instruction
             )
             return {
                 'topic_angles': angles.model_dump(),

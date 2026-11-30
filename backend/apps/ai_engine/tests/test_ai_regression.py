@@ -218,3 +218,79 @@ class TestAIEngineRegression:
         assert 'timed out' in task.error_summary
         assert task.metadata['failed_step'] == 'research_agent'
         assert len(task.metadata['errors']) == 1
+
+    def test_quality_gate_rejects_defective_hindi_phrases(self):
+        """
+        DEF-QG-001: Ensure deterministic quality gate strictly rejects defective,
+        corrupted, or mistranslated Hindi phrases like 'चैरिटी' or 'ग्राहक नियमित'.
+        """
+        from apps.ai_engine.services.quality_gate import ScriptQualityGate
+
+        topic = "भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ"
+        defective_script = (
+            "क्या आप जानते हैं कि शिव के विश्वासों की एक चैरिटी: पौराणिक कविताओं में शिव के विश्वासों की व्याख्या कैसे डाला जा सकता है? "
+            "ग्राहक नियमित कथाओं में शिव के विश्वासों को व्याख्या करना चाहिए। हर हर महादेव।"
+        )
+        res = ScriptQualityGate.evaluate(topic_title=topic, script_text=defective_script, language='hi', title="शिव के विश्वासों की एक चैरिटी")
+        assert res['passed'] is False
+        assert 'CORRUPTED_PHRASE' in res['defect_flags']
+        assert any('चैरिटी' in r for r in res['reasons'])
+
+    def test_quality_gate_rejects_off_topic_and_incomplete(self):
+        """
+        DEF-QG-002: Ensure quality gate rejects off-topic scripts and truncated scripts.
+        """
+        from apps.ai_engine.services.quality_gate import ScriptQualityGate
+
+        topic = "भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ"
+        short_script = "यह बहुत छोटा है।"
+        res_short = ScriptQualityGate.evaluate(topic_title=topic, script_text=short_script, language='hi')
+        assert res_short['passed'] is False
+        assert 'INCOMPLETE_SCRIPT' in res_short['defect_flags']
+
+        unrelated_script = (
+            "आज हम सीखेंगे कि पायथन में फास्ट-एपीआई और डॉकर का उपयोग करके माइक्रोसर्विसेज कैसे बनाई जाती हैं। "
+            "यह तकनीक डेवलपर्स के लिए बहुत उपयोगी है और प्रोडक्शन में लागत घटाती है।"
+        )
+        res_offtopic = ScriptQualityGate.evaluate(topic_title=topic, script_text=unrelated_script, language='hi')
+        assert res_offtopic['passed'] is False
+        assert 'OFF_TOPIC' in res_offtopic['defect_flags']
+
+    def test_quality_gate_accepts_fluent_hindi_script(self):
+        """
+        DEF-QG-003: Ensure valid, culturally authentic Hindi scripts pass the quality gate cleanly.
+        """
+        from apps.ai_engine.services.quality_gate import ScriptQualityGate
+
+        topic = "भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ"
+        valid_script = (
+            "क्या आप जानते हैं कि भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ के पीछे का वास्तविक रहस्य क्या है?\n\n"
+            "हर हर महादेव। सनातन परंपरा में भगवान शिव से जुड़ी पौराणिक मान्यताएँ केवल कथाएँ नहीं हैं, बल्कि इनके पीछे छुपा है सृष्टि और जीवन का शाश्वत दर्शन।\n\n"
+            "पौराणिक ग्रंथों और मान्यताओं के अनुसार, इन रहस्यों को समझकर हम भारतीय संस्कृति के मूल तत्व और भक्ति मार्ग को आत्मसात कर सकते हैं।\n\n"
+            "यदि आपको यह आध्यात्मिक विश्लेषण पसंद आया, तो वीडियो को लाइक करें, कमेंट में हर हर महादेव लिखें और चैनल को सब्सक्राइब करें।"
+        )
+        res = ScriptQualityGate.evaluate(topic_title=topic, script_text=valid_script, language='hi', title=topic)
+        assert res['passed'] is True
+        assert res['score'] >= 0.8
+        assert len(res['defect_flags']) == 0
+
+    def test_review_agent_blocks_approval_on_defective_content(self):
+        """
+        DEF-QG-004: Ensure review_agent_node enforces REVISION_NEEDED and passed=False
+        when deterministic quality gate flags defects.
+        """
+        state = make_test_state()
+        state['topic_title'] = "भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ"
+        state['target_language'] = "hi"
+        state['script'] = {
+            'title': "शिव के विश्वासों की एक चैरिटी",
+            'format': "LONG_FORM",
+            'full_script_text': "ग्राहक नियमित कथाओं में शिव के विश्वासों की एक चैरिटी की व्याख्या कैसे डाला जा सकता है?"
+        }
+
+        result = review_agent_node(state)
+        assert result['status'] == 'REVISION_NEEDED'
+        assert result['review_result']['passed'] is False
+        assert result['review_result']['human_approval_required'] is True
+        assert 'Quality gate rejected draft' in result['review_result']['notes']
+
