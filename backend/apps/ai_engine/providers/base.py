@@ -1,6 +1,7 @@
 import time
 import json
 import logging
+import httpx
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional, Type
 from pydantic import BaseModel, ValidationError
@@ -12,7 +13,7 @@ class BaseAIProvider(ABC):
     Abstract AI Provider enforcing modularity, resilience, and structured outputs.
     Guarantees ₹0 recurring costs by prioritizing local execution.
     """
-    def __init__(self, model_name: str, timeout: int = 45, max_retries: int = 2):
+    def __init__(self, model_name: str, timeout: int = 120, max_retries: int = 2):
         self.model_name = model_name
         self.timeout = timeout
         self.max_retries = max_retries
@@ -89,9 +90,9 @@ class BaseAIProvider(ABC):
                 duration = round((time.perf_counter() - start) * 1000, 2)
                 logger.info("Structured generation succeeded on attempt %d (%dms)", attempt, duration)
                 return validated_obj
-            except (json.JSONDecodeError, ValidationError) as e:
+            except (json.JSONDecodeError, ValidationError, httpx.RequestError) as e:
                 last_error = e
-                logger.warning("Attempt %d failed structured validation: %s", attempt, str(e))
+                logger.warning("Attempt %d failed structured validation or request: %s", attempt, str(e))
                 # Add error reflection to prompt on retry
                 prompt = f"{prompt}\n\nPREVIOUS ERROR: {str(e)}. Please correct the JSON syntax to match the exact schema."
 

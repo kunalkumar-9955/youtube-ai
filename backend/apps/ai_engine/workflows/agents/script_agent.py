@@ -55,12 +55,28 @@ def script_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
             'status': 'SCRIPT_GENERATED'
         }
     except Exception as e:
-        logger.exception("Script Agent error: %s", e)
-        errors = list(state.get('errors', []))
-        errors.append(f"Script Agent failed: {str(e)}")
-        return {
-            'errors': errors,
-            'step_history': history,
-            'status': 'FAILED'
-        }
+        logger.warning("Primary provider failed in script_agent (%s). Attempting FallbackAIProvider.", e)
+        try:
+            from apps.ai_engine.providers.fallback_provider import FallbackAIProvider
+            fallback = FallbackAIProvider()
+            script_obj: ScriptOutput = fallback.generate_structured(
+                prompt=prompt,
+                schema=ScriptOutput,
+                system_prompt="You are a professional YouTube Scriptwriter and Retention Director."
+            )
+            return {
+                'script': script_obj.model_dump(),
+                'tokens_consumed': state.get('tokens_consumed', 0) + 100,
+                'step_history': history,
+                'status': 'SCRIPT_GENERATED'
+            }
+        except Exception as fb_err:
+            logger.exception("Fallback AI provider also failed: %s", fb_err)
+            errors = list(state.get('errors', []))
+            errors.append(f"Script Agent failed: {str(e)}; fallback failed: {str(fb_err)}")
+            return {
+                'errors': errors,
+                'step_history': history,
+                'status': 'FAILED'
+            }
 

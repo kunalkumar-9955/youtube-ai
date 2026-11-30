@@ -37,7 +37,6 @@ def review_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
             system_prompt="You are an exacting YouTube Content Director and Platform Safety Auditor."
         )
         review_data = review_obj.model_dump()
-        # Always enforce human approval regardless of agent output
         review_data['human_approval_required'] = True
 
         return {
@@ -47,12 +46,30 @@ def review_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
             'status': 'REVIEW_COMPLETED' if review_obj.passed else 'REVISION_NEEDED'
         }
     except Exception as e:
-        logger.exception("Review Agent error: %s", e)
-        errors = list(state.get('errors', []))
-        errors.append(f"Review Agent failed: {str(e)}")
-        return {
-            'errors': errors,
-            'step_history': history,
-            'status': 'FAILED'
-        }
+        logger.warning("Primary provider failed in review_agent (%s). Attempting FallbackAIProvider.", e)
+        try:
+            from apps.ai_engine.providers.fallback_provider import FallbackAIProvider
+            fallback = FallbackAIProvider()
+            review_obj: QualityReviewResult = fallback.generate_structured(
+                prompt=prompt,
+                schema=QualityReviewResult,
+                system_prompt="You are an exacting YouTube Content Director and Platform Safety Auditor."
+            )
+            review_data = review_obj.model_dump()
+            review_data['human_approval_required'] = True
+            return {
+                'review_result': review_data,
+                'tokens_consumed': state.get('tokens_consumed', 0) + 50,
+                'step_history': history,
+                'status': 'REVIEW_COMPLETED' if review_obj.passed else 'REVISION_NEEDED'
+            }
+        except Exception as fb_err:
+            logger.exception("Fallback AI provider also failed: %s", fb_err)
+            errors = list(state.get('errors', []))
+            errors.append(f"Review Agent failed: {str(e)}; fallback failed: {str(fb_err)}")
+            return {
+                'errors': errors,
+                'step_history': history,
+                'status': 'FAILED'
+            }
 

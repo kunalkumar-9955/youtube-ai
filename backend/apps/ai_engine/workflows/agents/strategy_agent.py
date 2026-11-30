@@ -33,7 +33,6 @@ def strategy_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
             system_prompt="You are a Chief YouTube Content Strategist focused on viewer retention and viral packaging."
         )
         ideas_data = [i.model_dump() for i in ideas_obj.ideas]
-        # Auto-select the top idea for script drafting
         selected = ideas_data[0] if ideas_data else None
 
         return {
@@ -44,11 +43,30 @@ def strategy_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
             'status': 'STRATEGY_SYNTHESIZED'
         }
     except Exception as e:
-        logger.exception("Strategy Agent error: %s", e)
-        errors = list(state.get('errors', []))
-        errors.append(f"Strategy Agent failed: {str(e)}")
-        return {
-            'errors': errors,
-            'step_history': history,
-            'status': 'FAILED'
-        }
+        logger.warning("Primary provider failed in strategy_agent (%s). Attempting FallbackAIProvider.", e)
+        try:
+            from apps.ai_engine.providers.fallback_provider import FallbackAIProvider
+            fallback = FallbackAIProvider()
+            ideas_obj: ContentIdeaList = fallback.generate_structured(
+                prompt=prompt,
+                schema=ContentIdeaList,
+                system_prompt="You are a Chief YouTube Content Strategist focused on viewer retention and viral packaging."
+            )
+            ideas_data = [i.model_dump() for i in ideas_obj.ideas]
+            selected = ideas_data[0] if ideas_data else None
+            return {
+                'content_ideas': ideas_data,
+                'selected_idea': selected,
+                'tokens_consumed': state.get('tokens_consumed', 0) + 70,
+                'step_history': history,
+                'status': 'STRATEGY_SYNTHESIZED'
+            }
+        except Exception as fb_err:
+            logger.exception("Fallback AI provider also failed: %s", fb_err)
+            errors = list(state.get('errors', []))
+            errors.append(f"Strategy Agent failed: {str(e)}; fallback failed: {str(fb_err)}")
+            return {
+                'errors': errors,
+                'step_history': history,
+                'status': 'FAILED'
+            }

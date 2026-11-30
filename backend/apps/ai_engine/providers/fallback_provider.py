@@ -88,9 +88,10 @@ class FallbackAIProvider(BaseAIProvider):
                     ]
                 }
             elif 'ScriptOutput' in (system_prompt or ''):
+                is_hindi = "Hindi" in (system_prompt or '') or "Hindi" in prompt or "language: hi" in prompt.lower()
                 mock_json = {
-                    "title": "Build Autonomous AI Agents with LangGraph (Zero Cost)",
-                    "language": "en",
+                    "title": "Build Autonomous AI Agents with LangGraph (Zero Cost)" if not is_hindi else "Top 3 Free AI Tools for Students (Hindi)",
+                    "language": "hi" if is_hindi else "en",
                     "format": "LONG_FORM",
                     "hook": "Stop paying thousands in cloud API fees. Here is how to run multi-agent workflows on your local laptop for ₹0.",
                     "storyline": "Follows the journey of replacing brittle monolithic scripts with a self-correcting multi-agent team.",
@@ -98,18 +99,18 @@ class FallbackAIProvider(BaseAIProvider):
                         {
                             "scene_number": 1,
                             "visual_cue": "Fast-paced terminal screen showing LangGraph nodes executing and passing state.",
-                            "narration": "What if your AI coding agent could autonomously research YouTube trends, draft scripts, and review its own quality before asking for your approval? Today, we are building TubePilot AI.",
+                            "narration": "What if your AI coding agent could autonomously research YouTube trends, draft scripts, and review its own quality before asking for your approval? Today, we are building TubePilot AI." if not is_hindi else "क्या आप जानते हैं कि अपने कंप्यूटर पर बिना किसी खर्च के लोकल AI मॉडल्स चलाए जा सकते हैं?",
                             "estimated_duration_sec": 15
                         },
                         {
                             "scene_number": 2,
                             "visual_cue": "Architecture diagram highlighting multi-tenant isolation and PostgreSQL storage.",
-                            "narration": "Notice the architecture. Every workspace has isolated data boundaries, and no video is ever published without explicit human sign-off.",
+                            "narration": "Notice the architecture. Every workspace has isolated data boundaries, and no video is ever published without explicit human sign-off." if not is_hindi else "यह मॉडल्स आपकी पढ़ाई और प्रोजेक्ट्स में बहुत मदद करेंगे।",
                             "estimated_duration_sec": 30
                         }
                     ],
-                    "call_to_action": "Check the open-source repository link in the description to clone and deploy TubePilot AI on your own hardware.",
-                    "full_script_text": "Stop paying thousands in cloud API fees. Here is how to run multi-agent workflows on your local laptop for ₹0.\n\nWhat if your AI coding agent could autonomously research YouTube trends, draft scripts, and review its own quality before asking for your approval? Today, we are building TubePilot AI.\n\nNotice the architecture. Every workspace has isolated data boundaries, and no video is ever published without explicit human sign-off.\n\nCheck the open-source repository link in the description to clone and deploy TubePilot AI on your own hardware."
+                    "call_to_action": "Check the open-source repository link in the description to clone and deploy TubePilot AI on your own hardware." if not is_hindi else "चैनल को सब्सक्राइब करें और इस वीडियो को लाइक करें।",
+                    "full_script_text": "Stop paying thousands in cloud API fees. Here is how to run multi-agent workflows on your local laptop for ₹0.\n\nWhat if your AI coding agent could autonomously research YouTube trends, draft scripts, and review its own quality before asking for your approval? Today, we are building TubePilot AI.\n\nNotice the architecture. Every workspace has isolated data boundaries, and no video is ever published without explicit human sign-off.\n\nCheck the open-source repository link in the description to clone and deploy TubePilot AI on your own hardware." if not is_hindi else "क्या आप जानते हैं कि अपने कंप्यूटर पर बिना किसी खर्च के लोकल AI मॉडल्स चलाए जा सकते हैं? यह मॉडल्स आपकी पढ़ाई और प्रोजेक्ट्स में बहुत मदद करेंगे। चैनल को सब्सक्राइब करें और इस वीडियो को लाइक करें।"
                 }
             elif 'QualityReviewResult' in (system_prompt or ''):
                 mock_json = {

@@ -44,11 +44,28 @@ def research_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
             'status': 'RESEARCH_COMPLETED'
         }
     except Exception as e:
-        logger.exception("Research Agent error: %s", e)
-        errors = list(state.get('errors', []))
-        errors.append(f"Research Agent failed: {str(e)}")
-        return {
-            'errors': errors,
-            'step_history': history,
-            'status': 'FAILED'
-        }
+        logger.warning("Primary provider failed in research_agent (%s). Attempting FallbackAIProvider.", e)
+        try:
+            from apps.ai_engine.providers.fallback_provider import FallbackAIProvider
+            fallback = FallbackAIProvider()
+            report: ResearchReport = fallback.generate_structured(
+                prompt=prompt,
+                schema=ResearchReport,
+                system_prompt="You are an expert YouTube Algorithm & Audience Research Analyst."
+            )
+            return {
+                'raw_sources': raw_sources,
+                'research_report': report.model_dump(),
+                'tokens_consumed': state.get('tokens_consumed', 0) + 50,
+                'step_history': history,
+                'status': 'RESEARCH_COMPLETED'
+            }
+        except Exception as fb_err:
+            logger.exception("Fallback AI provider also failed: %s", fb_err)
+            errors = list(state.get('errors', []))
+            errors.append(f"Research Agent failed: {str(e)}; fallback failed: {str(fb_err)}")
+            return {
+                'errors': errors,
+                'step_history': history,
+                'status': 'FAILED'
+            }

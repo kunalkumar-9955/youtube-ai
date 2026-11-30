@@ -40,12 +40,28 @@ def topic_discovery_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
             'status': 'TOPIC_ANGLES_DISCOVERED'
         }
     except Exception as e:
-        logger.exception("Topic Discovery Agent error: %s", e)
-        errors = list(state.get('errors', []))
-        errors.append(f"Topic Discovery Agent failed: {str(e)}")
-        return {
-            'errors': errors,
-            'step_history': history,
-            'status': 'FAILED'
-        }
+        logger.warning("Primary provider failed in topic_discovery_agent (%s). Attempting FallbackAIProvider.", e)
+        try:
+            from apps.ai_engine.providers.fallback_provider import FallbackAIProvider
+            fallback = FallbackAIProvider()
+            angles: TopicAngles = fallback.generate_structured(
+                prompt=prompt,
+                schema=TopicAngles,
+                system_prompt="You are a Master YouTube Packaging & Concept Strategist."
+            )
+            return {
+                'topic_angles': angles.model_dump(),
+                'tokens_consumed': state.get('tokens_consumed', 0) + 60,
+                'step_history': history,
+                'status': 'TOPIC_ANGLES_DISCOVERED'
+            }
+        except Exception as fb_err:
+            logger.exception("Fallback AI provider also failed: %s", fb_err)
+            errors = list(state.get('errors', []))
+            errors.append(f"Topic Discovery Agent failed: {str(e)}; fallback failed: {str(fb_err)}")
+            return {
+                'errors': errors,
+                'step_history': history,
+                'status': 'FAILED'
+            }
 

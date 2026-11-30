@@ -14,7 +14,7 @@ class OllamaProvider(BaseAIProvider):
         self,
         base_url: str = "http://127.0.0.1:11434",
         model_name: str = "qwen2.5:3b",
-        timeout: int = 45,
+        timeout: int = 120,
         max_retries: int = 2
     ):
         super().__init__(model_name=model_name, timeout=timeout, max_retries=max_retries)
