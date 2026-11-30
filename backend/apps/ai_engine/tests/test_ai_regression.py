@@ -155,3 +155,66 @@ class TestAIEngineRegression:
             script = res['script']
             assert script['language'] == 'en'
             assert len(script['scenes']) > 0
+
+    def test_research_pipeline_hindi_topic_timeout_fallback(self):
+        """
+        Regression test for DEF-009 / failed task 9a47152c-197f-4349-b923-1b298f19f69c:
+        Verify full 5-agent pipeline cascades seamlessly to FallbackAIProvider when
+        primary Ollama times out on a Hindi topic, extracting topic title, generating
+        Devanagari script, and producing valid content ideas.
+        """
+        from apps.ai_engine.workflows.graph import run_full_pipeline
+
+        hindi_topic = "भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ"
+        
+        # Primary Ollama provider raises ReadTimeout across all nodes
+        with patch('apps.ai_engine.providers.ollama_provider.OllamaProvider.generate_structured', side_effect=httpx.ReadTimeout("timed out")):
+            result = run_full_pipeline(
+                topic_title=hindi_topic,
+                organization_id="00000000-0000-0000-0000-000000000001",
+                language="hi"
+            )
+
+            assert result['status'] in ['REVIEW_COMPLETED', 'SCRIPT_GENERATED']
+            assert len(result.get('errors', [])) == 0
+            assert result['research_report'] is not None
+            assert result['research_report']['primary_topic'] == hindi_topic
+            assert len(result.get('content_ideas', [])) > 0
+            
+            script = result.get('script')
+            assert script is not None
+            assert script['language'] == 'hi'
+            assert any('\u0900' <= char <= '\u097F' for char in script['full_script_text'])
+            assert result['step_history'] == ['research_agent', 'topic_discovery_agent', 'strategy_agent', 'script_agent', 'review_agent']
+
+    @pytest.mark.django_db
+    def test_failed_task_metadata_retention(self):
+        """
+        Verify failed research workflows preserve diagnostic metadata in TaskExecution
+        instead of losing failure context.
+        """
+        from apps.core.services.task_lifecycle import TaskLifecycleManager
+        from apps.core.models import TaskExecution
+
+        test_task_id = "test-diag-failure-001"
+        TaskLifecycleManager.register_task(test_task_id, 'RESEARCH_WORKFLOW')
+        TaskLifecycleManager.start_task(test_task_id)
+
+        exc = RuntimeError("Research Agent failed: timed out; fallback failed: connection refused")
+        TaskLifecycleManager.fail_task(
+            test_task_id,
+            exc,
+            is_retryable=False,
+            metadata={
+                'topic_title': 'भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ',
+                'failed_step': 'research_agent',
+                'errors': [str(exc)]
+            }
+        )
+
+        task = TaskExecution.objects.get(task_id=test_task_id)
+        assert task.status == 'FAILED'
+        assert task.is_retryable is False
+        assert 'timed out' in task.error_summary
+        assert task.metadata['failed_step'] == 'research_agent'
+        assert len(task.metadata['errors']) == 1

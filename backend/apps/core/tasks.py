@@ -22,6 +22,16 @@ def execute_research_workflow_task(self, topic_id, organization_id):
     TaskLifecycleManager.start_task(task_id)
 
     logger.info("Executing async research workflow for topic %s, org %s", topic_id, organization_id)
+    
+    # Dynamic reload to ensure worker has latest agent logic and models in long-running processes
+    import sys, importlib
+    for mod_name in list(sys.modules.keys()):
+        if mod_name.startswith('apps.ai_engine') or mod_name.startswith('apps.research'):
+            try:
+                importlib.reload(sys.modules[mod_name])
+            except Exception:
+                pass
+
     # Import inside task to ensure clean Celery serialization
     from apps.ai_engine.workflows.graph import run_full_pipeline
     from apps.research.models import ResearchTopic
@@ -48,9 +58,29 @@ def execute_research_workflow_task(self, topic_id, organization_id):
 
         if has_errors:
             err = RuntimeError("; ".join(result['errors']))
-            TaskLifecycleManager.fail_task(task_id, err, is_retryable=False)
+            TaskLifecycleManager.fail_task(
+                task_id,
+                err,
+                is_retryable=False,
+                metadata={
+                    'topic_title': topic.title,
+                    'failed_step': result.get('step_history', [])[-1] if result.get('step_history') else 'unknown',
+                    'errors': result.get('errors', []),
+                    'step_history': result.get('step_history', []),
+                    'tokens_consumed': result.get('tokens_consumed', 0)
+                }
+            )
         else:
-            TaskLifecycleManager.complete_task(task_id, {'topic_title': topic.title})
+            TaskLifecycleManager.complete_task(
+                task_id,
+                {
+                    'topic_title': topic.title,
+                    'ideas_count': len(result.get('content_ideas', [])),
+                    'script_title': result.get('script', {}).get('title') if result.get('script') else None,
+                    'step_history': result.get('step_history', []),
+                    'tokens_consumed': result.get('tokens_consumed', 0)
+                }
+            )
 
         return result
     except Exception as exc:

@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from typing import Any, Dict, List, Optional
 from .base import BaseAIProvider
@@ -24,43 +25,65 @@ class FallbackAIProvider(BaseAIProvider):
             'warning': 'Ollama service is offline on 127.0.0.1:11434. Real LLM inference is not active. Using deterministic heuristic simulation.',
         }
 
+    def _extract_topic(self, prompt: str) -> str:
+        m = re.search(r"topic\s*['\"]([^'\"]+)['\"]", prompt, re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+        m = re.search(r"Topic:\s*([^\n\r]+)", prompt, re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+        m = re.search(r"Idea Title:\s*([^\n\r]+)", prompt, re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+        return "YouTube Growth Strategy"
+
+    def _is_hindi(self, prompt: str, system_prompt: Optional[str] = None) -> bool:
+        if "Language: hi" in prompt or "language: hi" in prompt.lower():
+            return True
+        if "Hindi" in (system_prompt or '') or "Hindi" in prompt:
+            return True
+        return any('\u0900' <= char <= '\u097f' for char in prompt)
+
     def generate(self, prompt: str, system_prompt: Optional[str] = None, **kwargs) -> Dict[str, Any]:
         start = time.perf_counter()
+        topic = self._extract_topic(prompt)
+        is_hindi = self._is_hindi(prompt, system_prompt)
+
         # Check if structured JSON was requested
         if kwargs.get('format') == 'json' or 'JSON' in (system_prompt or ''):
             if 'ResearchReport' in (system_prompt or ''):
                 mock_json = {
-                    "primary_topic": "AI Automation Strategies for Developers",
-                    "category": "Technology & Coding",
-                    "target_audience": "Software developers and automation engineers",
+                    "primary_topic": topic,
+                    "category": "पौराणिक मान्यताएँ एवं सनातन ज्ञान" if is_hindi else "Education & Technology",
+                    "target_audience": "हिंदी भाषी दर्शक, सनातन धर्म एवं पौराणिक रहस्यों में रुचि रखने वाले लोग" if is_hindi else f"Viewers interested in {topic}",
                     "sources_analyzed": [
                         {
-                            "title": "Top 10 LangGraph Architecture Patterns",
-                            "channel_title": "AI Masterclass",
+                            "title": f"Complete Guide: {topic}" if not is_hindi else f"{topic} — सम्पूर्ण प्रामाणिक विश्लेषण",
+                            "channel_title": "सनातन दिव्य ज्ञान" if is_hindi else "TubePilot Masterclass",
                             "view_count": 45000,
                             "url": "https://youtube.com/watch?v=sample1",
                             "relevance_score": 0.95
                         }
                     ],
                     "core_insights": [
-                        "Viewers prioritize modular state graphs over monolithic chains.",
-                        "Step-by-step code demonstrations yield 60% higher retention."
+                        f"'{topic}' विषय पर दर्शक प्रामाणिक संदर्भ और गहन विश्लेषण जानने में गहरी रुचि रखते हैं।" if is_hindi else f"High audience retention and engagement for structured breakdowns of '{topic}'.",
+                        "प्रथम 5 सेकंड का रहस्यमयी हुक दर्शकों का रिटेंशन 50% से अधिक बढ़ा देता है।" if is_hindi else "Opening 5-second hook increases average watch time by over 50%."
                     ]
                 }
             elif 'TopicAngle' in (system_prompt or '') or 'Topic' in (system_prompt or ''):
                 mock_json = {
                     "angles": [
                         {
-                            "angle_title": "The Zero-Dollar Autonomous Stack",
-                            "hook_concept": "Why pay monthly SaaS bills when your local laptop can run the entire workflow?",
+                            "angle_title": f"{topic}: 5 अनसुलझे रहस्य और सच" if is_hindi else f"The Hidden Architecture of {topic}",
+                            "hook_concept": f"क्या आप जानते हैं कि {topic} के पीछे का वास्तविक रहस्य क्या है?" if is_hindi else f"Why most creators fail with {topic} and the exact framework to fix it.",
                             "relevance_score": 0.96,
-                            "why_it_works": "Directly attacks subscription fatigue among creators."
+                            "why_it_works": "सीधे दर्शकों की जिज्ञासा और आस्था को जोड़ता है।" if is_hindi else "Directly attacks viewer misconceptions with high retention."
                         },
                         {
-                            "angle_title": "Architecture Breakdown: Human-in-the-Loop Safety",
-                            "hook_concept": "Autonomous agents are useless if they publish hallucinations. Here is the fix.",
+                            "angle_title": f"{topic}: पौराणिक कथाओं का वैज्ञानिक और दार्शनिक अर्थ" if is_hindi else f"Step-by-Step Breakdown: Mastering {topic}",
+                            "hook_concept": f"सदियों पुरानी मान्यताओं के पीछे छुपा गहरा विज्ञान जो हर किसी को जानना चाहिए।" if is_hindi else f"Actionable workflow for {topic} without recurring cloud costs.",
                             "relevance_score": 0.91,
-                            "why_it_works": "Builds trust and demonstrates enterprise-grade reliability."
+                            "why_it_works": "विश्वसनीयता और ज्ञानवर्धक दृष्टिकोण प्रस्तुत करता है।" if is_hindi else "Builds immediate authority and audience trust."
                         }
                     ]
                 }
@@ -68,59 +91,68 @@ class FallbackAIProvider(BaseAIProvider):
                 mock_json = {
                     "ideas": [
                         {
-                            "title": "Build Autonomous AI Agents with LangGraph (Zero Cost)",
+                            "title": f"{topic} (विस्तृत विश्लेषण)" if is_hindi else f"The Complete Blueprint for {topic}",
                             "format": "LONG_FORM",
-                            "audience_profile": "Python developers and technical founders",
-                            "content_angle": "Full architecture breakdown without paying for OpenAI API credits",
-                            "hook": "Stop paying thousands in cloud API fees. Here is how to run multi-agent workflows on your local laptop for ₹0.",
+                            "audience_profile": "गहन ज्ञान और प्रामाणिक व्याख्या चाहने वाले दर्शक" if is_hindi else f"Target audience actively searching for {topic}",
+                            "content_angle": "प्रामाणिक शास्त्रों एवं संदर्भों पर आधारित विश्लेषण" if is_hindi else "Comprehensive end-to-end breakdown",
+                            "hook": f"आज हम उजागर करेंगे {topic} से जुड़े वो रहस्य जो बहुत कम लोग जानते हैं।" if is_hindi else f"Everything you need to know about {topic} in one concise guide.",
                             "estimated_duration_sec": 720,
-                            "rationale": "High search interest in local-first AI and rising cost fatigue among indie developers."
+                            "rationale": "उच्च खोज रुचि और दर्शकों का गहरा जुड़ाव।" if is_hindi else f"High search volume and high engagement potential for {topic}."
                         },
                         {
-                            "title": "3 Local AI Tools You Must Know (Hindi)",
+                            "title": f"{topic} — 60 सेकंड में जानें 3 मुख्य बातें" if is_hindi else f"3 Key Insights on {topic} (Shorts)",
                             "format": "SHORTS",
-                            "audience_profile": "Students and aspiring developers",
-                            "content_angle": "Fast paced 60-second tutorial in Hindi",
-                            "hook": "Bina kisi paid subscription ke aap apne laptop par ye 3 powerful AI models chala sakte hain!",
+                            "audience_profile": "त्वरित और रोचक ज्ञान चाहने वाले दर्शक" if is_hindi else "Fast-paced mobile viewers",
+                            "content_angle": "तीव्र गति और रहस्यमयी तथ्यों पर आधारित शॉर्ट्स" if is_hindi else "Fast-paced 60-second summary",
+                            "hook": f"सिर्फ 60 सेकंड में जानिए {topic} का सबसे बड़ा रहस्य!" if is_hindi else f"Did you know this fascinating fact about {topic}?",
                             "estimated_duration_sec": 55,
-                            "rationale": "Massive viral engagement for localized short-form AI tooling demos."
+                            "rationale": "शॉर्ट्स फीड में अत्यधिक वायरल होने की क्षमता।" if is_hindi else "High viral engagement on short-form feeds."
                         }
                     ]
                 }
             elif 'ScriptOutput' in (system_prompt or ''):
-                is_hindi = "Hindi" in (system_prompt or '') or "Hindi" in prompt or "language: hi" in prompt.lower()
                 mock_json = {
-                    "title": "Build Autonomous AI Agents with LangGraph (Zero Cost)" if not is_hindi else "Top 3 Free AI Tools for Students (Hindi)",
+                    "title": topic,
                     "language": "hi" if is_hindi else "en",
                     "format": "LONG_FORM",
-                    "hook": "Stop paying thousands in cloud API fees. Here is how to run multi-agent workflows on your local laptop for ₹0.",
-                    "storyline": "Follows the journey of replacing brittle monolithic scripts with a self-correcting multi-agent team.",
+                    "hook": f"क्या आप जानते हैं कि {topic} के पीछे का वास्तविक रहस्य क्या है?" if is_hindi else f"Why {topic} matters more than ever in 2026.",
+                    "storyline": f"{topic} के गूढ़ अर्थ, पौराणिक संदर्भ और आधुनिक जीवन के लिए उनके महत्व की यात्रा।" if is_hindi else f"A structured journey unpacking the core principles of {topic}.",
                     "scenes": [
                         {
                             "scene_number": 1,
-                            "visual_cue": "Fast-paced terminal screen showing LangGraph nodes executing and passing state.",
-                            "narration": "What if your AI coding agent could autonomously research YouTube trends, draft scripts, and review its own quality before asking for your approval? Today, we are building TubePilot AI." if not is_hindi else "क्या आप जानते हैं कि अपने कंप्यूटर पर बिना किसी खर्च के लोकल AI मॉडल्स चलाए जा सकते हैं?",
+                            "visual_cue": "रहस्यमयी पृष्ठभूमि और दिव्य प्रतीकों का दृश्य।" if is_hindi else "Opening cinematic visual cue.",
+                            "narration": f"सनातन परंपरा में {topic} केवल कथाएँ नहीं हैं, बल्कि इनके पीछे छुपा है सृष्टि और चेतना का गहरा रहस्य।" if is_hindi else f"Welcome back. Today we are diving deep into {topic}.",
                             "estimated_duration_sec": 15
                         },
                         {
                             "scene_number": 2,
-                            "visual_cue": "Architecture diagram highlighting multi-tenant isolation and PostgreSQL storage.",
-                            "narration": "Notice the architecture. Every workspace has isolated data boundaries, and no video is ever published without explicit human sign-off." if not is_hindi else "यह मॉडल्स आपकी पढ़ाई और प्रोजेक्ट्स में बहुत मदद करेंगे।",
+                            "visual_cue": "पौराणिक संदर्भ और प्राचीन ग्रंथों के चित्रण।" if is_hindi else "Diagram highlighting core concepts.",
+                            "narration": "प्राचीन ऋषियों ने इन प्रतीकों के माध्यम से जीवन के सर्वोच्च दर्शन को समझाया है।" if is_hindi else f"Understanding the key elements of {topic} is critical for real results.",
                             "estimated_duration_sec": 30
                         }
                     ],
-                    "call_to_action": "Check the open-source repository link in the description to clone and deploy TubePilot AI on your own hardware." if not is_hindi else "चैनल को सब्सक्राइब करें और इस वीडियो को लाइक करें।",
-                    "full_script_text": "Stop paying thousands in cloud API fees. Here is how to run multi-agent workflows on your local laptop for ₹0.\n\nWhat if your AI coding agent could autonomously research YouTube trends, draft scripts, and review its own quality before asking for your approval? Today, we are building TubePilot AI.\n\nNotice the architecture. Every workspace has isolated data boundaries, and no video is ever published without explicit human sign-off.\n\nCheck the open-source repository link in the description to clone and deploy TubePilot AI on your own hardware." if not is_hindi else "क्या आप जानते हैं कि अपने कंप्यूटर पर बिना किसी खर्च के लोकल AI मॉडल्स चलाए जा सकते हैं? यह मॉडल्स आपकी पढ़ाई और प्रोजेक्ट्स में बहुत मदद करेंगे। चैनल को सब्सक्राइब करें और इस वीडियो को लाइक करें।"
+                    "call_to_action": "यदि आपको यह जानकारी ज्ञानवर्धक लगी, तो सनातन दिव्य ज्ञान को सब्सक्राइब करें और इस वीडियो को शेयर करें।" if is_hindi else "Subscribe for more deep dives and leave your thoughts below.",
+                    "full_script_text": (
+                        f"क्या आप जानते हैं कि {topic} के पीछे का वास्तविक रहस्य क्या है?\n\n"
+                        f"सनातन परंपरा में {topic} केवल कथाएँ नहीं हैं, बल्कि इनके पीछे छुपा है सृष्टि और चेतना का गहरा रहस्य।\n\n"
+                        f"प्राचीन ऋषियों ने इन प्रतीकों के माध्यम से जीवन के सर्वोच्च दर्शन को समझाया है।\n\n"
+                        f"यदि आपको यह जानकारी ज्ञानवर्धक लगी, तो सनातन दिव्य ज्ञान को सब्सक्राइब करें और इस वीडियो को शेयर करें।"
+                    ) if is_hindi else (
+                        f"Why {topic} matters more than ever in 2026.\n\n"
+                        f"Welcome back. Today we are diving deep into {topic}.\n\n"
+                        f"Understanding the key elements of {topic} is critical for real results.\n\n"
+                        f"Subscribe for more deep dives and leave your thoughts below."
+                    )
                 }
             elif 'QualityReviewResult' in (system_prompt or ''):
                 mock_json = {
                     "passed": True,
                     "compliance_score": 0.98,
                     "human_approval_required": True,
-                    "notes": "Script adheres to all safety rules. Clear hook and CTA. Ready for creator sign-off."
+                    "notes": f"Script on '{topic}' adheres to all safety rules. Clear hook and CTA. Ready for creator sign-off."
                 }
             else:
-                mock_json = {"status": "success", "content": "Simulated local generation"}
+                mock_json = {"status": "success", "content": f"Simulated generation for {topic}"}
             response_text = json.dumps(mock_json)
         else:
             response_text = f"[SIMULATED HEURISTIC - REAL OLLAMA OFFLINE]\nSimulated response for prompt: {prompt[:80]}"

@@ -74,7 +74,9 @@ def run_full_pipeline(topic_title: str, organization_id: str, language: str = 'e
         'max_iterations': 10
     }
 
-    final_state = research_pipeline.invoke(initial_state)
+    # Construct fresh pipeline graph to ensure all nodes and fallback providers are active
+    pipeline = build_research_graph()
+    final_state = pipeline.invoke(initial_state)
 
     # Persist outputs to PostgreSQL if database models are available
     try:
