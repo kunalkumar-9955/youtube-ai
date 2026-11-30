@@ -182,8 +182,22 @@ class TestPublishingGateway:
         assert items[0]['draft_id'] == str(draft.id)
 
     def test_resumable_upload_engine(self, publishing_test_setup):
+        from unittest.mock import patch, MagicMock
+        from apps.channel_manager.models import YouTubeOAuthConnection
+        from apps.channel_manager.services.oauth_service import YouTubeOAuthService
+
         draft = publishing_test_setup['draft']
         user = publishing_test_setup['user']
+        org = publishing_test_setup['org']
+        channel = publishing_test_setup['channel']
+
+        # Attach mock OAuth connection
+        conn = YouTubeOAuthConnection.objects.create(
+            organization=org,
+            channel=channel,
+            is_connected=True
+        )
+
         gateway = HumanApprovalGateway()
         gateway.grant_approval(draft=draft, user=user)
 
@@ -191,9 +205,21 @@ class TestPublishingGateway:
         pre_check = engine.prepare_and_validate(draft, target_visibility='PRIVATE')
         assert pre_check['valid'] is True
 
-        session = engine.execute_upload(draft, target_visibility='PRIVATE', user=user)
+        mock_init_resp = MagicMock()
+        mock_init_resp.status_code = 200
+        mock_init_resp.headers = {'Location': 'https://upload.youtube.com/resumable_mock'}
+
+        mock_stream_resp = MagicMock()
+        mock_stream_resp.status_code = 200
+        mock_stream_resp.json.return_value = {'id': 'MOCK_YT_VIDEO_123'}
+
+        with patch.object(YouTubeOAuthService, 'get_valid_access_token', return_value='MOCK_VALID_TOKEN'):
+            with patch('requests.post', return_value=mock_init_resp):
+                with patch('requests.put', return_value=mock_stream_resp):
+                    session = engine.execute_upload(draft, target_visibility='PRIVATE', user=user)
+
         assert session.status == 'COMPLETED'
-        assert session.youtube_video_id is not None
+        assert session.youtube_video_id == 'MOCK_YT_VIDEO_123'
         assert session.bytes_uploaded > 0
         draft.refresh_from_db()
         assert draft.status == 'UPLOADED_PRIVATE'
