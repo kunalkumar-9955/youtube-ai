@@ -2,6 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
+/* TubePilot AI Global Stylesheet */
 :root {
   --background: #090d16;
   --foreground: #f1f5f9;

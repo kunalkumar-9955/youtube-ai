@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import './globals.css';
 import Sidebar from '@/components/layout/Sidebar';
 
+// TubePilot AI Root Layout
+
 export const metadata: Metadata = {
   title: 'TubePilot AI — Autonomous YouTube SaaS',
   description: 'Free-first, local-first autonomous YouTube management SaaS platform.',

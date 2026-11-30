@@ -8,6 +8,7 @@ import { getSystemHealth, getSystemOverview, getChannels } from '@/lib/api';
 import { Youtube, Plus, AlertCircle, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 
+// TubePilot AI Dashboard Page
 export const revalidate = 0; // Fresh render on every request
 
 export default async function DashboardPage() {
