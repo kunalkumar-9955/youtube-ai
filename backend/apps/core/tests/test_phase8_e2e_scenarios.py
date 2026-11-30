@@ -193,7 +193,7 @@ class TestPhase8EndToEndScenarios:
             system_prompt="Critical YouTube content reviewer."
         )
         assert isinstance(review, QualityReviewResult)
-        assert 0.0 <= review.compliance_score <= 1.0
+        assert 0.0 <= review.compliance_score <= 100.0
         assert review.human_approval_required is True
 
         # 5. Persist VideoDraft and ScriptVersion

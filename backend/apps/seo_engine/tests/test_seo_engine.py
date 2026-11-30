@@ -47,7 +47,7 @@ class TestSEOEngine:
         # Hindi Long-form
         hi_titles = gen.generate_titles("Python", language="hi", video_format="LONG_FORM")
         assert len(hi_titles) >= 3
-        assert any("Python" in t['title'] for t in hi_titles)
+        assert any("Python" in t['title'] or "पायथन" in t['title'] for t in hi_titles)
 
         # Hinglish Shorts
         hinglish_shorts = gen.generate_titles("FastAPI", language="hinglish", video_format="SHORTS")

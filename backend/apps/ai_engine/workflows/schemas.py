@@ -1,5 +1,5 @@
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 class SourceItem(BaseModel):
     title: str
@@ -63,4 +63,9 @@ class QualityReviewResult(BaseModel):
     human_approval_required: bool = True
     notes: str
     revision_suggestions: Optional[str] = None
+
+    @model_validator(mode='after')
+    def enforce_human_approval(self) -> 'QualityReviewResult':
+        self.human_approval_required = True
+        return self
 

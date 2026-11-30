@@ -16,6 +16,9 @@
 | **DEF-003** | Medium | `apps.ai_engine.providers.fallback_provider` | `FallbackAIProvider` did not detect requested target language in prompt, ignoring Hindi (`hi`) generation requests | **RESOLVED** | `0639d41` |
 | **DEF-004** | Low | `apps.ai_engine.tests` | Rigid assertion on review agent requiring status `'REVIEW_COMPLETED'`, failing when reviewer legitimately returns `'REVISION_NEEDED'` | **RESOLVED** | `0639d41` |
 | **DEF-005** | Low | `apps.core.utils` | Missing `from django.conf import settings` in utility module | **RESOLVED** | `39025a5` |
+| **DEF-006** | Medium | `apps.seo_engine.services.title_generator` | In `AITitleGenerator`, when Ollama generated titles for Shorts, lines did not include `#Shorts` hashtag, failing Shorts discoverability requirement | **RESOLVED** | In working copy |
+| **DEF-007** | High | `apps.ai_engine.workflows.schemas` | `QualityReviewResult` schema did not enforce `human_approval_required = True` at Pydantic validator level, allowing LLM hallucinated boolean values to bypass human approval gate | **RESOLVED** | In working copy |
+| **DEF-008** | Medium | `frontend/src/lib/api.ts` | `fetchWithTimeout` spread `options.headers` into an object literal, causing TypeScript build error (`HeadersInit` union type mismatch) during Next.js production build | **RESOLVED** | In working copy |
 
 ---
 
@@ -44,3 +47,26 @@
 - **Root Cause:** The review agent evaluates quality scores; if any criteria falls below threshold, `'REVISION_NEEDED'` is returned as designed.
 - **Resolution:** Updated assertion logic to accept both valid reviewer outcomes: `['REVIEW_COMPLETED', 'REVISION_NEEDED']`.
 - **Regression Test:** `apps/ai_engine/tests/test_ai_regression.py::test_agent_fallback_on_primary_timeout` (Agent 5).
+
+### DEF-005: Missing Django Settings Import
+- **Symptoms:** `NameError: name 'settings' is not defined` during module initialization.
+- **Root Cause:** Missing import statement in utility helper.
+- **Resolution:** Added `from django.conf import settings`.
+
+### DEF-006: Missing #Shorts Hashtag in Generated Shorts Titles
+- **Symptoms:** `assert any("#shorts" in t['title'].lower() for t in hinglish_shorts)` failed in `test_seo_engine.py`.
+- **Root Cause:** When Ollama generated title suggestions for `format == 'SHORTS'`, the prompt did not require `#Shorts` and lines parsed from the model did not guarantee the hashtag.
+- **Resolution:** Added explicit instruction in the prompt for Shorts format, and guaranteed that `#Shorts` is appended if absent from model-generated lines.
+- **Regression Test:** `apps/seo_engine/tests/test_seo_engine.py::TestSEOEngine::test_title_generator_bilingual_and_formats`.
+
+### DEF-007: AI Model Hallucination of Human Approval Bypass
+- **Symptoms:** `assert review.human_approval_required is True` failed with `AssertionError: assert False is True` in `test_phase8_e2e_scenarios.py`.
+- **Root Cause:** The LLM hallucinated `human_approval_required: false` when a script achieved a high compliance score (85%), conflicting with the strict requirement that human approval is mandatory.
+- **Resolution:** Added `@model_validator(mode='after')` to `QualityReviewResult` schema to unconditionally enforce `self.human_approval_required = True`.
+- **Regression Test:** `apps/core/tests/test_phase8_e2e_scenarios.py::TestPhase8EndToEndScenarios::test_scenario_b_ai_content_creation`.
+
+### DEF-008: Next.js 15 TypeScript Compilation Error in Universal API Client
+- **Symptoms:** `npm run build` failed with `Type error: No overload matches this call` on `headers: { ...authHeader, ...options.headers }`.
+- **Root Cause:** Spreading `options.headers` (typed as `HeadersInit`) into an object literal created an invalid union type incompatible with `fetch`.
+- **Resolution:** Converted to the Web Standard `new Headers(options.headers)` and used `.set()` methods for `Content-Type` and `Authorization`.
+- **Regression Test:** Next.js production build (`npm run build`) passed with 26/26 routes successfully generated.

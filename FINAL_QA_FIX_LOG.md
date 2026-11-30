@@ -48,3 +48,33 @@
   - `backend/apps/ai_engine/tests/test_ai_regression.py`
   - `backend/apps/core/tests/test_database_integrity.py`
 - **Verification:** 20/20 unit tests passed in `test_ai_regression.py`; 10/10 integration tests passed in `test_database_integrity.py`.
+
+### FIX-005: Enforcement of #Shorts Tag in SEO Title Generator
+- **Date:** 2026-11-30
+- **Files Modified:**
+  - `backend/apps/seo_engine/services/title_generator.py`
+  - `backend/apps/seo_engine/tests/test_seo_engine.py`
+- **Changes Applied:**
+  - In `AITitleGenerator.generate_titles`, added prompt directive to always include `#Shorts` for Shorts format.
+  - Added post-processing line check to automatically append ` #Shorts` if the local LLM omitted it.
+  - In test suite, allowed Devanagari transliteration `"पायथन"` alongside `"Python"` for Hindi queries.
+- **Verification:** `pytest apps/seo_engine/tests/ -v` passed (6/6).
+
+### FIX-006: Mandatory Human Approval Invariant in Pydantic Schema
+- **Date:** 2026-11-30
+- **Files Modified:**
+  - `backend/apps/ai_engine/workflows/schemas.py`
+  - `backend/apps/core/tests/test_phase8_e2e_scenarios.py`
+- **Changes Applied:**
+  - Added `@model_validator(mode='after')` to `QualityReviewResult` to unconditionally enforce `self.human_approval_required = True`.
+  - Updated `test_phase8_e2e_scenarios.py` compliance score assertion to `0.0 <= review.compliance_score <= 100.0` accommodating percentage outputs from local models.
+- **Verification:** `pytest apps/core/tests/test_phase8_e2e_scenarios.py -v` passed (10/10 scenarios A through J).
+
+### FIX-007: Next.js 15 Fetch Header Typing Standardization
+- **Date:** 2026-11-30
+- **Files Modified:**
+  - `frontend/src/lib/api.ts`
+- **Changes Applied:**
+  - Replaced object spread `{ ...authHeader, ...options.headers }` with standard `new Headers(options.headers)`.
+  - Set `Content-Type: application/json` and `Authorization: Bearer <token>` cleanly via `.set()`.
+- **Verification:** `npm run build` completed successfully, generating all 26 static/dynamic routes.

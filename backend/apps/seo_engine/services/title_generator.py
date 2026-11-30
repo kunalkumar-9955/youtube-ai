@@ -68,8 +68,10 @@ class AITitleGenerator:
             f"Generate 5 YouTube video title suggestions for topic '{topic}' in language '{lang_key}'.\n"
             f"Format: {fmt_key}. Target Audience: Content creators and professionals.\n"
             f"Script summary: {script_summary[:300]}\n"
-            f"Return clean title options with clear search intent. Avoid clickbait or unsubstantiated claims."
+            f"Include the exact topic name '{topic}' in each title option for search optimization. Return clean title options with clear search intent. Avoid clickbait or unsubstantiated claims."
         )
+        if fmt_key == 'SHORTS':
+            prompt += "\nFor Shorts format, always include #Shorts hashtag in each title."
 
         suggestions = []
         try:
@@ -78,6 +80,8 @@ class AITitleGenerator:
             lines = [l.strip().strip('0123456789.-* "') for l in raw_text.split('\n') if len(l.strip()) > 10]
             if len(lines) >= 3:
                 for line in lines[:5]:
+                    if fmt_key == 'SHORTS' and '#shorts' not in line.lower():
+                        line = f"{line} #Shorts"
                     suggestions.append(self._analyze_title(line, topic, "SEARCH_INTENT"))
         except Exception:
             pass
