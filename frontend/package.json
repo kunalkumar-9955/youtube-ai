@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build",
+    "build": "node scripts/safe-build.js",
+    "build:next": "next build",
     "start": "next start --port 3000",
     "lint": "next lint"
   },
