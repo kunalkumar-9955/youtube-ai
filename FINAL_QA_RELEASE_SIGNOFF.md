@@ -1,9 +1,9 @@
-# TUBEPILOT AI v1.0.0 — FINAL RELEASE SIGN-OFF CERTIFICATE & RECONCILIATION
+# TUBEPILOT AI v1.0.0 — FINAL RELEASE SIGN-OFF CERTIFICATE
 
 **Project Root:** `E:\Youtube AI`  
 **Platform Version:** `1.0.0`  
 **Git Branch:** `main`  
-**Current HEAD Commit:** `22d68dd`  
+**Current HEAD Commit:** `1241154`  
 **Pinned Release Tag:** `v1.0.0`  
 **Pinned Release Commit:** `e9d9c6c827f4b1a51a969b5a58668168e1451beb`  
 **Sign-off Date:** 2026-11-30  
@@ -15,10 +15,11 @@
 
 | Dimension | Measured Value | Standard / Requirement | Status |
 | :--- | :--- | :--- | :--- |
-| **Unique Backend Pytest Tests** | **150 unique tests** | >= 100 comprehensive tests | **PASS (100%)** |
+| **Unique Backend Pytest Node IDs** | **150 unique tests** | >= 100 comprehensive tests | **PASS (100%)** |
 | **Compiled Frontend Routes** | **26 routes** (Next.js 15.1.7) | 100% type-checked routes | **PASS (100%)** |
-| **Total Unique System Verifications** | **176 unique checks** | Full end-to-end coverage | **PASS (100%)** |
-| **Total Category Execution Checks** | **182 category checks** | 15/15 categories verified | **PASS (100%)** |
+| **Total Unique Combined Verifications** | **176 unique checks** | $150 \text{ backend} + 26 \text{ frontend}$ | **PASS (100%)** |
+| **Total Category Execution Checks** | **185 category checks** | $159 \text{ backend checks} + 26 \text{ frontend routes}$ | **PASS (100%)** |
+| **Exact Cross-Category Overlaps** | **9 checks** | All 9 node IDs in `test_publishing.py` (Cat 1 & Cat 7) | **PASS** |
 | **Failed / Skipped / Blocked** | **0 / 0 / 0** | 0 failures allowed | **PASS** |
 | **Active Background Daemons** | **5 / 5 Healthy** | Redis, Celery, Ollama, Django, Next.js | **PASS** |
 | **PostgreSQL Database Health** | 49 applied migrations, 0 unapplied | 100% indexed FKs, 57 tables | **PASS** |
