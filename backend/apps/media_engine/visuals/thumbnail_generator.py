@@ -1,10 +1,72 @@
 import os
 import math
+import base64
+import tempfile
+import subprocess
 import logging
 from typing import Dict, Any, Optional, Tuple
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFont, ImageFilter, features
 
 logger = logging.getLogger('tubepilot.media.thumbnails')
+
+
+def draw_shaped_text_region(
+    img: Image.Image,
+    box: Tuple[int, int, int, int],
+    text: str,
+    font_size: int = 34,
+    bold: bool = True,
+    color_rgb: Tuple[int, int, int] = (255, 255, 255),
+    shadow: bool = False,
+) -> bool:
+    """
+    Renders properly shaped Unicode/Devanagari text onto a Pillow canvas using Windows
+    GDI+ Uniscribe when Pillow lacks libraqm shaping. Returns True on success.
+    """
+    if os.name != 'nt' or features.check('raqm'):
+        return False
+    x, y, w, h = box
+    if w <= 10 or h <= 10 or not text:
+        return False
+    try:
+        b64_txt = base64.b64encode(text.encode('utf-8')).decode('ascii')
+        style = "Bold" if bold else "Regular"
+        pt_size = max(int(round(font_size * 0.72)), 10)
+        with tempfile.NamedTemporaryFile(suffix='.png', delete=False) as tf:
+            tmp_png = tf.name
+        shadow_line = (
+            f"$sbrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(200, 0, 0, 0))\n"
+            f"$srect = New-Object System.Drawing.RectangleF 3, 3, {w - 4}, {h - 4}\n"
+            f"$g.DrawString($text, $font, $sbrush, $srect)\n"
+        ) if shadow else ""
+        ps = (
+            "Add-Type -AssemblyName System.Drawing\n"
+            f"$text = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{b64_txt}'))\n"
+            f"$bmp = New-Object System.Drawing.Bitmap {w}, {h}, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)\n"
+            "$g = [System.Drawing.Graphics]::FromImage($bmp)\n"
+            "$g.Clear([System.Drawing.Color]::Transparent)\n"
+            "$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit\n"
+            f"$font = New-Object System.Drawing.Font('Nirmala UI', {pt_size}, [System.Drawing.FontStyle]::{style})\n"
+            f"$brush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, {color_rgb[0]}, {color_rgb[1]}, {color_rgb[2]}))\n"
+            f"{shadow_line}"
+            f"$rect = New-Object System.Drawing.RectangleF 0, 0, {w - 4}, {h - 4}\n"
+            "$g.DrawString($text, $font, $brush, $rect)\n"
+            f"$bmp.Save('{tmp_png}', [System.Drawing.Imaging.ImageFormat]::Png)\n"
+            "$g.Dispose(); $bmp.Dispose()\n"
+        )
+        enc = base64.b64encode(ps.encode('utf-16le')).decode('ascii')
+        res = subprocess.run(['powershell', '-NoProfile', '-EncodedCommand', enc], capture_output=True, text=True, timeout=15)
+        if res.returncode == 0 and os.path.exists(tmp_png):
+            overlay = Image.open(tmp_png).convert('RGBA')
+            img.paste(overlay, (x, y), overlay)
+            overlay.close()
+            os.remove(tmp_png)
+            return True
+        if os.path.exists(tmp_png):
+            os.remove(tmp_png)
+    except Exception as e:
+        logger.warning("GDI+ Indic text shaping fallback skipped: %s", e)
+    return False
 
 THEMES = {
     'RED_CYBER': {
@@ -155,23 +217,28 @@ def generate_thumbnail(
 
     # 4. Bold Headline Text with High-Contrast Drop Shadow
     has_devanagari_title = any('\u0900' <= c <= '\u097f' for c in (title or ''))
-    title_font = get_font(font_size, bold=True, prefer_devanagari=has_devanagari_title)
     max_text_width = width - (margin_x * 2) - 40
-    display_title = title if has_devanagari_title else title.upper()
-    lines = wrap_text(display_title, title_font, max_text_width, draw)
-
-    # Limit to top 4 lines
-    lines = lines[:4]
-
-    for line in lines:
-        line_bbox = draw.textbbox((0, 0), line, font=title_font)
-        line_h = line_bbox[3] - line_bbox[1]
-        
-        # Drop shadow
-        draw.text((margin_x + 4, current_y + 4), line, font=title_font, fill=(0, 0, 0))
-        # Main text
-        draw.text((margin_x, current_y), line, font=title_font, fill=theme['text'])
-        current_y += line_h + 18
+    if has_devanagari_title and draw_shaped_text_region(
+        img,
+        (margin_x, current_y, max_text_width, height - current_y - 110),
+        title,
+        font_size=font_size,
+        bold=True,
+        color_rgb=theme['text'],
+        shadow=True,
+    ):
+        pass
+    else:
+        title_font = get_font(font_size, bold=True, prefer_devanagari=has_devanagari_title)
+        display_title = title if has_devanagari_title else title.upper()
+        lines = wrap_text(display_title, title_font, max_text_width, draw)
+        lines = lines[:4]
+        for line in lines:
+            line_bbox = draw.textbbox((0, 0), line, font=title_font)
+            line_h = line_bbox[3] - line_bbox[1]
+            draw.text((margin_x + 4, current_y + 4), line, font=title_font, fill=(0, 0, 0))
+            draw.text((margin_x, current_y), line, font=title_font, fill=theme['text'])
+            current_y += line_h + 18
 
     # 5. Channel Branding / Watermark at bottom
     if channel_name:
