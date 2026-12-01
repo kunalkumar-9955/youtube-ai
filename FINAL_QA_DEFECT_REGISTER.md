@@ -1,7 +1,7 @@
 # TUBEPILOT AI v1.0.0 — FINAL QA DEFECT REGISTER
 
-**Project:** `E:\Youtube AI`  
-**Current Commit:** `d8c7d41`  
+**Repository:** `E:\Youtube AI`  
+**Current Commit:** `8d5e72a`  
 **Pinned Release Tag:** `v1.0.0` (commit `e9d9c6c827f4b1a51a969b5a58668168e1451beb`)  
 **Status:** All Identified Defects Confirmed, Resolved, and Verified via Regression Tests
 
@@ -19,6 +19,13 @@
 | **DEF-006** | Medium | `apps.seo_engine.services.title_generator` | In `AITitleGenerator`, when Ollama generated titles for Shorts, lines did not include `#Shorts` hashtag, failing Shorts discoverability requirement | **RESOLVED** | In working copy |
 | **DEF-007** | High | `apps.ai_engine.workflows.schemas` | `QualityReviewResult` schema did not enforce `human_approval_required = True` at Pydantic validator level, allowing LLM hallucinated boolean values to bypass human approval gate | **RESOLVED** | In working copy |
 | **DEF-008** | Medium | `frontend/src/lib/api.ts` | `fetchWithTimeout` spread `options.headers` into an object literal, causing TypeScript build error (`HeadersInit` union type mismatch) during Next.js production build | **RESOLVED** | In working copy |
+| **DEF-009** | Critical | `apps.research.models` / `apps.ai_engine.workflows.graph` | `run_full_pipeline` never created `ScriptVersion` rows, leaving Script Studio empty and video assembler falling back to a single 8s slide | **RESOLVED** | `4aa1777` |
+| **DEF-010** | Critical | `apps.ai_engine.services.quality_gate` | Quality gate passed generic 4-sentence Devanagari filler (`753fa8dc`) with score 1.0 despite zero actual topic information or requested points | **RESOLVED** | `4aa1777` |
+| **DEF-011** | High | `apps.research.services.youtube_service` | Offline seeds and unfiltered MediaWiki searches injected English tech jargon or unrelated district articles (`दूनागिरी`, `जमुई`, `टिहरी गढ़वाल जिला`) | **RESOLVED** | `ac17e73` |
+| **DEF-012** | High | `apps.ai_engine.providers.base` / `ollama_provider` | Raw `$defs` JSON Schema + `num_predict=1200` caused `qwen2.5:3b` CPU inference to echo schemas or truncate Devanagari JSON mid-string | **RESOLVED** | `ac17e73` |
+| **DEF-013** | High | `apps.media_engine.video.ffmpeg_assembler` / `approval_gateway` | Rendering and approval lacked `QUALITY_FAILED` / `NEEDS_REVISION` blocking; `assemble_draft_video` overwrote failed statuses to `PENDING_APPROVAL` | **RESOLVED** | `4aa1777` |
+| **DEF-014** | Medium | `apps.seo_engine.services.tags_generator` | Regex `[A-Za-z0-9_-]+` stripped all Hindi Devanagari keywords from tags and injected `#YouTubeAutomation` into cultural topics | **RESOLVED** | `ac17e73` |
+| **DEF-015** | High | `apps.media_engine.visuals` | Pillow without `libraqm` rendered disjointed Hindi matras (`बदिु`, `त्रनित्र`) and `⏱` emoji rendered as tofu box `□` in scene cards | **RESOLVED** | `8d5e72a` |
 
 ---
 
@@ -70,3 +77,43 @@
 - **Root Cause:** Spreading `options.headers` (typed as `HeadersInit`) into an object literal created an invalid union type incompatible with `fetch`.
 - **Resolution:** Converted to the Web Standard `new Headers(options.headers)` and used `.set()` methods for `Content-Type` and `Authorization`.
 - **Regression Test:** Next.js production build (`npm run build`) passed with 26/26 routes successfully generated.
+
+### DEF-009: Missing `ScriptVersion` Persistence in Research Workflow
+- **Symptoms:** Script Studio displayed "No scripts generated yet" and `assemble_draft_video` fell back to a single 8-second placeholder card.
+- **Root Cause:** `run_full_pipeline` persisted `VideoDraft` records without creating corresponding `ScriptVersion` records or structured scene breakdowns.
+- **Resolution:** Added full `ScriptVersion` creation in `apps/ai_engine/workflows/graph.py` with structured `content_points`, `sources_notes`, normalized `scene_breakdown`, `quality_score`, `quality_breakdown`, `voice_readiness`, `visual_readiness`, and `parent_version` lineage.
+- **Regression Test:** Verified via live Celery execution (`b4794f67-1e63-4f57-8c03-507997221765`) and `GET /api/v1/research/scripts/` returning HTTP 200.
+
+### DEF-010: Generic Boilerplate Passing Quality Gate
+- **Symptoms:** Replacement draft `753fa8dc` passed quality review (`1.0`) despite containing generic 4-sentence filler, zero requested points, and corrupted token `"रैर"`.
+- **Root Cause:** `ScriptQualityGate` previously only checked Devanagari ratio and banned words without measuring informational density, repetition, requested points, or claim attribution.
+- **Resolution:** Replaced with 100-point weighted `ScriptQualityGate` (`topic_relevance: 15`, `factual_support: 20`, `content_depth: 20`, `language_fluency: 15`, `structure_storytelling: 10`, `repetition_originality: 10`, `voice_visual_readiness: 10`) with critical blocker flags.
+- **Regression Test:** `apps/ai_engine/tests/test_ai_regression.py::test_quality_gate_accepts_fluent_hindi_script`, `test_quality_gate_rejects_repeated_points_and_fabricated_citations`.
+
+### DEF-011: Unrelated Offline Tech Seeds & MediaWiki District Noise
+- **Symptoms:** Offline research injected `"Conceptual Architecture & Design Patterns"` and broad Hindi Wikipedia searches returned geographical districts (`दूनागिरी`, `जमुई`, `टिहरी गढ़वाल जिला`).
+- **Root Cause:** `youtube_service.py` contained hardcoded tech strings; `knowledge_service.py` searched full listicle queries rather than core subject entities.
+- **Resolution:** Built `TopicKnowledgeService` extracting core entities, querying `hi.wikipedia.org` / `en.wikipedia.org`, filtering geographical stubs, storing UTC retrieval timestamps, and classifying claims without fabricating URLs or scripture verses.
+- **Regression Test:** Verified live Wikipedia lookup returning `शिव`, `शिव पुराण`, `शैव`; tested non-mythology English support in `test_arbitrary_english_and_non_mythology_topic_support`.
+
+### DEF-012: 3B LLM Schema Echoing & Devanagari JSON Truncation
+- **Symptoms:** `qwen2.5:3b` echoed schema `description` fields or hit `Unterminated string` at char ~1,550–2,450.
+- **Root Cause:** Dumping verbose `$defs` JSON Schemas + `num_predict=1200` exceeded token allocation on multi-byte Devanagari JSON.
+- **Resolution:** Built compact one-level nested field descriptors in `BaseAIProvider.generate_structured()` and raised `num_predict=2000` in `OllamaProvider`.
+
+### DEF-013: Missing Quality Gate Enforcement in Render & Approval Gateways
+- **Symptoms:** `assemble_draft_video` could render failed scripts and reset `status` to `PENDING_APPROVAL`.
+- **Root Cause:** No status guard in `ffmpeg_assembler.py`, `approval_gateway.py`, or `VideoDraft.approve()`.
+- **Resolution:** Enforced explicit `ValueError` / `ValidationError` blocks on `QUALITY_FAILED`, `NEEDS_REVISION`, and `REJECTED` drafts across backend and frontend UI.
+- **Regression Test:** `apps/ai_engine/tests/test_ai_regression.py::test_failed_script_blocked_from_render_approval_and_upload`.
+
+### DEF-014: Hindi Unicode Tags Stripped by ASCII SEO Regex
+- **Symptoms:** `TagsHashtagsGenerator` dropped Hindi keywords and defaulted to `#YouTubeAutomation`.
+- **Root Cause:** Regex `\b[A-Za-z0-9_-]+\b` excluded `\u0900-\u097F`.
+- **Resolution:** Updated regex to Unicode Devanagari + Latin matching with Hindi stopwords and language-aware descriptions.
+
+### DEF-015: Unshaped Devanagari Glyphs & Emoji Tofu in Storyboard Cards
+- **Symptoms:** Pillow without `libraqm` rendered un-reordered Devanagari matras (`बदिु`, `त्रनित्र`) and `⏱` tofu boxes (`□`).
+- **Root Cause:** Windows Pillow build lacked HarfBuzz/raqm support and `arialbd.ttf` lacked `⏱`.
+- **Resolution:** Added Windows GDI+ Uniscribe text shaping (`draw_shaped_text_region`) via `Nirmala UI` in `thumbnail_generator.py` and `scene_visualizer.py`, and replaced `⏱` with `TIME:`.
+- **Regression Test:** Visual verification of `hindi_scene_02_fixed.png` + `apps/media_engine/tests/` (6/6 passed).
