@@ -156,15 +156,23 @@ def assemble_draft_video(
     from apps.media_engine.audio.factory import get_audio_engine
     from apps.media_engine.visuals.scene_visualizer import generate_scene_card
     from apps.media_engine.visuals.thumbnail_generator import generate_thumbnail
+    from apps.ai_engine.services.quality_gate import strip_production_directions
 
     draft = VideoDraft.objects.filter(id=draft_id).first()
     if not draft:
         raise ValueError(f"Draft {draft_id} not found.")
 
+    # Block rendering of failed or rejected scripts
+    if draft.status in ('QUALITY_FAILED', 'NEEDS_REVISION', 'REJECTED', 'GENERATING'):
+        raise ValueError(f"Video rendering blocked: Draft status is '{draft.status}'. Script must pass quality review first.")
+
+    script_ver = draft.script_versions.order_by('-version_number').first()
+    if script_ver and script_ver.quality_status in ('QUALITY_FAILED', 'NEEDS_REVISION'):
+        raise ValueError(f"Video rendering blocked: ScriptVersion quality status is '{script_ver.quality_status}'.")
+
     output_dir = output_dir or os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'media', 'videos', str(draft.id)))
     os.makedirs(output_dir, exist_ok=True)
 
-    script_ver = draft.script_versions.order_by('-version_number').first()
     scenes_data = script_ver.scene_breakdown if script_ver and script_ver.scene_breakdown else [
         {
             'scene_number': 1,
@@ -182,15 +190,16 @@ def assemble_draft_video(
     for idx, sc in enumerate(scenes_data):
         sc_num = sc.get('scene_number', idx + 1)
         cue = sc.get('visual_cue', f'Scene {sc_num}')
-        narration = sc.get('audio_narration') or sc.get('narration') or draft.title
-        dur = float(sc.get('duration_sec') or 6.0)
+        raw_narration = sc.get('audio_narration') or sc.get('narration') or draft.title
+        narration = strip_production_directions(raw_narration) or draft.title
+        dur = float(sc.get('duration_sec') or sc.get('estimated_duration_sec') or 6.0)
 
         # 1. Synthesize Audio
         audio_path = os.path.join(output_dir, f"audio_scene_{sc_num:02d}.mp3")
         audio_res = audio_engine.synthesize(text=narration, output_path=audio_path)
         actual_duration = audio_res.get('duration_sec', dur)
 
-        # 2. Render Visual Slide Card
+        # 2. Render Visual Slide Card (honest static storyboard cards)
         img_path = os.path.join(output_dir, f"visual_scene_{sc_num:02d}.png")
         generate_scene_card(
             scene_number=sc_num,
@@ -221,21 +230,33 @@ def assemble_draft_video(
         channel_name=draft.channel.title if draft.channel else "TubePilot Studio"
     )
 
-    # 5. Bind Video File & Hash to Draft Model
+    script_est_sec = int(script_ver.estimated_duration_sec) if script_ver and script_ver.estimated_duration_sec else int(round(assembly_res['duration_sec']))
+    dur_diff = abs(assembly_res['duration_sec'] - script_est_sec)
+    aligned = dur_diff <= max(script_est_sec * 0.6, 15.0)
+
+    # 5. Bind Video File & Hash to Draft Model (Preserve strict Human-in-the-Loop PENDING_APPROVAL)
     draft.video_file_path = final_video_path
     draft.video_file_hash = assembly_res['sha256_hash']
     if script_ver:
         draft.approved_script_version = script_ver.version_number
-    draft.status = 'PENDING_APPROVAL' # Strict Human-in-the-Loop policy
+    if draft.status != 'APPROVED':
+        draft.status = 'PENDING_APPROVAL' # Strict Human-in-the-Loop policy
     draft.save()
 
     return {
         'draft_id': str(draft.id),
-        'status': 'PENDING_APPROVAL',
+        'status': draft.status,
         'video_file_path': final_video_path,
         'video_file_hash': assembly_res['sha256_hash'],
         'duration_sec': assembly_res['duration_sec'],
         'thumbnail_path': thumb_path,
         'scenes_count': len(rendered_scenes),
+        'renderer_mode': 'STATIC_STORYBOARD_SLIDESHOW',
+        'is_motion_video': False,
+        'duration_alignment': {
+            'script_estimated_sec': script_est_sec,
+            'rendered_duration_sec': assembly_res['duration_sec'],
+            'aligned': aligned,
+        },
     }
 

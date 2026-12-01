@@ -41,19 +41,26 @@ THEMES = {
     }
 }
 
-def get_font(size: int, bold: bool = True) -> ImageFont.ImageFont:
-    """Loads system font on Windows with graceful fallback."""
-    font_candidates = [
-        r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
-        r"C:\Windows\Fonts\segoeuib.ttf" if bold else r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\calibrib.ttf" if bold else r"C:\Windows\Fonts\calibri.ttf",
-    ]
-    for p in font_candidates:
+def get_font(size: int, bold: bool = True, prefer_devanagari: bool = False) -> ImageFont.ImageFont:
+    """Loads system font on Windows with Devanagari (Nirmala.ttc) and graceful fallback."""
+    font_candidates = []
+    if prefer_devanagari:
+        font_candidates.append((r"C:\Windows\Fonts\Nirmala.ttc", 1 if bold else 0))
+    font_candidates.extend([
+        (r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf", 0),
+        (r"C:\Windows\Fonts\segoeuib.ttf" if bold else r"C:\Windows\Fonts\segoeui.ttf", 0),
+        (r"C:\Windows\Fonts\Nirmala.ttc", 0),
+        (r"C:\Windows\Fonts\calibrib.ttf" if bold else r"C:\Windows\Fonts\calibri.ttf", 0),
+    ])
+    for p, idx in font_candidates:
         if os.path.exists(p):
             try:
-                return ImageFont.truetype(p, size=size)
+                return ImageFont.truetype(p, size=size, index=idx)
             except Exception:
-                pass
+                try:
+                    return ImageFont.truetype(p, size=size)
+                except Exception:
+                    pass
     return ImageFont.load_default()
 
 def draw_linear_gradient(draw: ImageDraw.ImageDraw, size: Tuple[int, int], start_color: Tuple, end_color: Tuple):
@@ -147,9 +154,11 @@ def generate_thumbnail(
     current_y += badge_h + 40
 
     # 4. Bold Headline Text with High-Contrast Drop Shadow
-    title_font = get_font(font_size, bold=True)
+    has_devanagari_title = any('\u0900' <= c <= '\u097f' for c in (title or ''))
+    title_font = get_font(font_size, bold=True, prefer_devanagari=has_devanagari_title)
     max_text_width = width - (margin_x * 2) - 40
-    lines = wrap_text(title.upper(), title_font, max_text_width, draw)
+    display_title = title if has_devanagari_title else title.upper()
+    lines = wrap_text(display_title, title_font, max_text_width, draw)
 
     # Limit to top 4 lines
     lines = lines[:4]
@@ -166,8 +175,9 @@ def generate_thumbnail(
 
     # 5. Channel Branding / Watermark at bottom
     if channel_name:
-        brand_font = get_font(24, bold=False)
-        brand_text = f"▶ {channel_name.upper()} • 100% FREE AI"
+        has_devanagari_chan = any('\u0900' <= c <= '\u097f' for c in (channel_name or ''))
+        brand_font = get_font(24, bold=False, prefer_devanagari=has_devanagari_chan)
+        brand_text = f"▶ {channel_name if has_devanagari_chan else channel_name.upper()}"
         draw.text(
             (margin_x, height - 70),
             brand_text,

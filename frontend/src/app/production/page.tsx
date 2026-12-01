@@ -343,8 +343,9 @@ export default function ProductionPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
                   <button
                     onClick={handleRenderVideo}
-                    disabled={renderingVideo}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-medium text-xs transition disabled:opacity-50"
+                    disabled={renderingVideo || ['QUALITY_FAILED', 'NEEDS_REVISION', 'REJECTED', 'GENERATING'].includes(selectedDraft.status)}
+                    title={['QUALITY_FAILED', 'NEEDS_REVISION', 'REJECTED'].includes(selectedDraft.status) ? `Blocked: Draft status is ${selectedDraft.status}` : 'Assemble video via FFmpeg'}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-medium text-xs transition disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {renderingVideo ? (
                       <>

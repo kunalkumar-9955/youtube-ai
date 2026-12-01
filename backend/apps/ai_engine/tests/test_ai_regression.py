@@ -258,20 +258,52 @@ class TestAIEngineRegression:
 
     def test_quality_gate_accepts_fluent_hindi_script(self):
         """
-        DEF-QG-003: Ensure valid, culturally authentic Hindi scripts pass the quality gate cleanly.
+        DEF-QG-003: Ensure valid, culturally authentic 5-point Hindi scripts pass the 100-pt quality gate cleanly,
+        while old generic filler scripts are strictly rejected.
         """
         from apps.ai_engine.services.quality_gate import ScriptQualityGate
 
         topic = "भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ"
-        valid_script = (
-            "क्या आप जानते हैं कि भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ के पीछे का वास्तविक रहस्य क्या है?\n\n"
-            "हर हर महादेव। सनातन परंपरा में भगवान शिव से जुड़ी पौराणिक मान्यताएँ केवल कथाएँ नहीं हैं, बल्कि इनके पीछे छुपा है सृष्टि और जीवन का शाश्वत दर्शन।\n\n"
+
+        # 1. Generic filler (like previous 753fa8dc draft) MUST fail!
+        generic_filler = (
+            "क्या आप जानते हैं कि भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ की एक रैर 60 सेकंड से कम योजना?\n\n"
+            "हर हर महादेव। सनातन धर्म में भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ केवल कथाएँ नहीं हैं, बल्कि इनके पीछे छुपा है सृष्टि और जीवन का शाश्वत दर्शन।\n\n"
             "पौराणिक ग्रंथों और मान्यताओं के अनुसार, इन रहस्यों को समझकर हम भारतीय संस्कृति के मूल तत्व और भक्ति मार्ग को आत्मसात कर सकते हैं।\n\n"
-            "यदि आपको यह आध्यात्मिक विश्लेषण पसंद आया, तो वीडियो को लाइक करें, कमेंट में हर हर महादेव लिखें और चैनल को सब्सक्राइब करें।"
+            "यदि आपको यह आध्यात्मिक विश्लेषण पसंद आया, तो वीडियो को लाइक करें और चैनल को सब्सक्राइब करें।"
         )
-        res = ScriptQualityGate.evaluate(topic_title=topic, script_text=valid_script, language='hi', title=topic)
+        bad_res = ScriptQualityGate.evaluate(topic_title=topic, script_text=generic_filler, language='hi', title=topic, format_type='SHORTS', scenes=[])
+        assert bad_res['passed'] is False
+        assert 'GENERIC_FILLER' in bad_res['defect_flags'] or 'CORRUPTED_PHRASE' in bad_res['defect_flags']
+
+        # 2. Genuine 5-point Shiva Hindi script MUST pass >= 75/100!
+        valid_points = [
+            {'point_number': 1, 'heading': 'तीसरा नेत्र (त्रिनेत्र)', 'explanation': 'मान्यता के अनुसार शिव का तीसरा नेत्र उच्च ज्ञान, विवेक और अंतर्दृष्टि का प्रतीक माना जाता है।', 'claim_type': 'SYMBOLIC_INTERPRETATION'},
+            {'point_number': 2, 'heading': 'नीलकंठ स्वरूप', 'explanation': 'समुद्र मंथन से निकले हलाहल विष को सृष्टि की रक्षा के लिए शिव ने अपने कंठ में धारण किया, जिससे वे नीलकंठ कहलाए।', 'claim_type': 'SCRIPTURE_SUPPORTED'},
+            {'point_number': 3, 'heading': 'जटाओं में गंगा का स्थान', 'explanation': 'धार्मिक मान्यता है कि स्वर्ग से उतरती गंगा के वेग को धरती पर संभालने के लिए शिव ने उन्हें अपनी जटाओं में धारण किया।', 'claim_type': 'TRADITIONAL_BELIEF'},
+            {'point_number': 4, 'heading': 'त्रिशूल का प्रतीकात्मक अर्थ', 'explanation': 'दार्शनिक व्याख्याओं में त्रिशूल के तीन शूल सत्व, रज और तम गुणों के संतुलन का प्रतीक माने जाते हैं।', 'claim_type': 'SYMBOLIC_INTERPRETATION'},
+            {'point_number': 5, 'heading': 'डमरू का आध्यात्मिक महत्व', 'explanation': 'भक्ति परंपरा में डमरू की ध्वनि को नाद और सृष्टि में समय व लय के स्पंदन के प्रतीक के रूप में देखा जाता है।', 'claim_type': 'ORAL_TRADITION'},
+        ]
+        valid_scenes = [
+            {'scene_number': 1, 'visual_cue': 'शिव के त्रिनेत्र का प्रतीकात्मक चित्रण', 'narration': 'क्या आप भगवान शिव से जुड़ी 5 पौराणिक मान्यताओं का अर्थ जानते हैं? शिव का तीसरा नेत्र ज्ञान और विवेक का प्रतीक माना जाता है।', 'estimated_duration_sec': 12},
+            {'scene_number': 2, 'visual_cue': 'नीलकंठ और गंगा अवतरण दृश्य', 'narration': 'समुद्र मंथन का विष कंठ में धारण करने से वे नीलकंठ कहलाए, और जटाओं में गंगा को धारण करना संयम की मान्यता को दर्शाता है।', 'estimated_duration_sec': 18},
+            {'scene_number': 3, 'visual_cue': 'त्रिशूल और डमरू प्रतीक', 'narration': 'त्रिशूल सत्व, रज और तम गुणों के संतुलन का प्रतीक है, जबकि डमरू नाद और लय का आध्यात्मिक संकेत है। अधिक जानकारी के लिए चैनल को सब्सक्राइब करें।', 'estimated_duration_sec': 18},
+        ]
+        valid_script = "\n\n".join([
+            "क्या आप भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ जानते हैं?",
+            "1. तीसरा नेत्र — मान्यता के अनुसार शिव का तीसरा नेत्र उच्च ज्ञान और विवेक का प्रतीक माना जाता है।",
+            "2. नीलकंठ — समुद्र मंथन कथा के अनुसार हलाहल विष कंठ में धारण करने से शिव नीलकंठ कहलाए।",
+            "3. जटाओं में गंगा — धार्मिक मान्यता है कि धरती की रक्षा के लिए शिव ने गंगा को अपनी जटाओं में स्थान दिया।",
+            "4. त्रिशूल — दार्शनिक व्याख्या में त्रिशूल के तीन शूल सत्व, रज और तम के संतुलन के प्रतीक हैं।",
+            "5. डमरू — भक्ति परंपरा में डमरू की ध्वनि को नाद और सृष्टि के स्पंदन का प्रतीक माना जाता है।",
+            "अगर यह जानकारी उपयोगी लगी, तो वीडियो को लाइक करें और चैनल को सब्सक्राइब करें।"
+        ])
+        res = ScriptQualityGate.evaluate(
+            topic_title=topic, script_text=valid_script, language='hi', title=topic,
+            format_type='SHORTS', content_points=valid_points, scenes=valid_scenes, require_scenes=True
+        )
         assert res['passed'] is True
-        assert res['score'] >= 0.8
+        assert res['score_100'] >= 80
         assert len(res['defect_flags']) == 0
 
     def test_review_agent_blocks_approval_on_defective_content(self):
@@ -293,4 +325,107 @@ class TestAIEngineRegression:
         assert result['review_result']['passed'] is False
         assert result['review_result']['human_approval_required'] is True
         assert 'Quality gate rejected draft' in result['review_result']['notes']
+
+    def test_quality_gate_rejects_repeated_points_and_fabricated_citations(self):
+        """Verify repeated points, fabricated scripture citations, and unproven factual claims are rejected."""
+        from apps.ai_engine.services.quality_gate import ScriptQualityGate
+
+        topic = "भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ"
+        fabricated = (
+            "क्या आप जानते हैं भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ? "
+            "शिव पुराण अध्याय 99 श्लोक 45 में लिखा है कि वैज्ञानिक प्रमाण मिल गया है कि यह ऐतिहासिक तथ्य 100% सिद्ध है। "
+            "अधिक जानकारी के लिए सब्सक्राइब करें।"
+        )
+        res_fab = ScriptQualityGate.evaluate(topic_title=topic, script_text=fabricated, language='hi', format_type='SHORTS', require_scenes=False)
+        assert res_fab['passed'] is False
+        assert 'FABRICATED_CITATION' in res_fab['defect_flags']
+        assert 'UNSUPPORTED_FACT_AS_PROOF' in res_fab['defect_flags']
+
+        dup_points = [
+            {'point_number': 1, 'heading': 'तीसरा नेत्र', 'explanation': 'भगवान शिव का तीसरा नेत्र ज्ञान और अंतर्दृष्टि का प्रतीक माना जाता है।', 'claim_type': 'SYMBOLIC_INTERPRETATION'},
+            {'point_number': 2, 'heading': 'तीसरा नेत्र महत्व', 'explanation': 'भगवान शिव का तीसरा नेत्र ज्ञान और अंतर्दृष्टि का प्रतीक माना जाता है।', 'claim_type': 'SYMBOLIC_INTERPRETATION'},
+        ]
+        dup_script = "क्या आप जानते हैं? भगवान शिव का तीसरा नेत्र ज्ञान और अंतर्दृष्टि का प्रतीक माना जाता है।\nभगवान शिव का तीसरा नेत्र ज्ञान और अंतर्दृष्टि का प्रतीक माना जाता है। सब्सक्राइब करें।"
+        res_dup = ScriptQualityGate.evaluate(topic_title=topic, script_text=dup_script, language='hi', format_type='SHORTS', content_points=dup_points, require_scenes=False)
+        assert res_dup['passed'] is False
+        assert 'REPEATED_POINTS' in res_dup['defect_flags']
+
+    def test_five_shiva_points_generated_and_voice_clean(self):
+        """Verify the 5-point Shiva Hindi pipeline fallback generates all 5 distinct concepts cleanly with no production cues in narration."""
+        from apps.ai_engine.workflows.graph import run_full_pipeline
+
+        topic = "भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ"
+        with patch('apps.ai_engine.providers.ollama_provider.OllamaProvider.generate_structured', side_effect=httpx.ReadTimeout("timeout")):
+            result = run_full_pipeline(topic_title=topic, organization_id="00000000-0000-0000-0000-000000000001", language="hi")
+
+        script = result['script']
+        assert script is not None
+        assert script['provenance'] == 'FALLBACK_SIMULATED'
+        assert len(script['content_points']) == 5
+        joined = " ".join(p['heading'] + " " + p['explanation'] for p in script['content_points'])
+        for term in ['नेत्र', 'नीलकंठ', 'गंगा', 'त्रिशूल', 'डमरू']:
+            assert term in joined
+        assert script['word_count'] > 50
+        assert script['estimated_duration_sec'] > 20
+        assert len(script['scenes']) >= 5
+        for sc in script['scenes']:
+            assert sc['visual_cue']
+            assert sc['narration']
+            assert '[' not in sc['narration']
+        assert result['review_result']['passed'] is True
+        assert result['review_result']['score_100'] >= 75
+
+    def test_arbitrary_english_and_non_mythology_topic_support(self):
+        """Ensure pipeline works for unrelated topics (not hardcoded to Shiva) and English output stays English."""
+        from apps.ai_engine.workflows.graph import run_full_pipeline
+
+        en_topic = "How Photosynthesis Works in Plants"
+        with patch('apps.ai_engine.providers.ollama_provider.OllamaProvider.generate_structured', side_effect=httpx.ConnectError("offline")):
+            result = run_full_pipeline(topic_title=en_topic, organization_id="00000000-0000-0000-0000-000000000001", language="en")
+
+        assert result['script'] is not None
+        assert result['script']['language'] == 'en'
+        assert 'शिव' not in result['script']['full_script_text']
+        assert 'Photosynthesis' in result['script']['title'] or 'photosynthesis' in result['script']['full_script_text'].lower()
+
+    @pytest.mark.django_db
+    def test_failed_script_blocked_from_render_approval_and_upload(self):
+        """Verify QUALITY_FAILED drafts cannot be rendered, approved, or uploaded to YouTube."""
+        from django.contrib.auth import get_user_model
+        from django.core.exceptions import ValidationError
+        from apps.accounts.models import Organization, Membership
+        from apps.channels.models import YouTubeChannel, VideoDraft
+        from apps.media_engine.video.ffmpeg_assembler import assemble_draft_video
+        from apps.publishing.services.approval_gateway import HumanApprovalGateway
+
+        User = get_user_model()
+        user = User.objects.create_user(username='qa_blocker', password='pw')
+        org = Organization.objects.create(name='QA Gate Org', slug='qa-gate-org')
+        Membership.objects.create(user=user, organization=org, role='OWNER', can_approve_videos=True)
+        chan = YouTubeChannel.objects.create(organization=org, channel_id='UC_QA_01', title='QA Channel')
+
+        bad_draft = VideoDraft.objects.create(
+            organization=org,
+            channel=chan,
+            title='Defective Draft',
+            script='चैरिटी ग्राहक नियमित',
+            status='QUALITY_FAILED',
+            quality_score=20.0,
+            detected_issues=['CORRUPTED_PHRASE']
+        )
+
+        # 1. Video generation blocked
+        with pytest.raises(ValueError, match="Video rendering blocked"):
+            assemble_draft_video(str(bad_draft.id), force_offline_audio=True)
+
+        # 2. Human approval blocked
+        gateway = HumanApprovalGateway()
+        with pytest.raises(ValidationError, match="Approval blocked"):
+            gateway.grant_approval(bad_draft, user)
+
+        # 3. Upload safety blocked
+        is_safe, reason = gateway.verify_upload_safety(bad_draft, target_visibility='PUBLIC')
+        assert is_safe is False
+        assert 'QUALITY_FAILED' in reason
+
 

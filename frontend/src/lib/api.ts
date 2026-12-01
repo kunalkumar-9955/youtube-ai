@@ -208,12 +208,15 @@ export async function triggerResearchPipeline(params: {
   language?: 'en' | 'hi';
   organization_id?: string;
   async_execution?: boolean;
+  parent_draft_id?: string | null;
 }): Promise<{
   status: string;
   pipeline_status?: string;
   topic?: string;
   ideas_count?: number;
   script_generated?: boolean;
+  persisted_draft_id?: string;
+  persisted_script_version_id?: string;
   tokens_consumed?: number;
   step_history?: string[];
   message?: string;
@@ -226,6 +229,7 @@ export async function triggerResearchPipeline(params: {
       language: params.language || 'en',
       organization_id: params.organization_id,
       async_execution: params.async_execution || false,
+      parent_draft_id: params.parent_draft_id || undefined,
     }),
   }, 30000); // 30s timeout for full 5-agent LangGraph execution
 

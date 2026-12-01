@@ -11,7 +11,7 @@ def add_test_task(self, x, y):
     return x + y
 
 @shared_task(bind=True)
-def execute_research_workflow_task(self, topic_id, organization_id):
+def execute_research_workflow_task(self, topic_id, organization_id, parent_draft_id=None):
     """
     Asynchronous Celery task orchestrating LangGraph research workflow.
     Integrated with central TaskLifecycleManager.
@@ -39,7 +39,8 @@ def execute_research_workflow_task(self, topic_id, organization_id):
         result = run_full_pipeline(
             topic_title=topic.title,
             organization_id=organization_id,
-            language=topic.target_language or 'en'
+            language=topic.target_language or 'en',
+            parent_draft_id=parent_draft_id,
         )
         
         has_errors = bool(result.get('errors'))
@@ -61,12 +62,17 @@ def execute_research_workflow_task(self, topic_id, organization_id):
                 }
             )
         else:
+            rev = result.get('review_result') or {}
             TaskLifecycleManager.complete_task(
                 task_id,
                 {
                     'topic_title': topic.title,
                     'ideas_count': len(result.get('content_ideas', [])),
                     'script_title': result.get('script', {}).get('title') if result.get('script') else None,
+                    'persisted_draft_id': result.get('persisted_draft_id'),
+                    'persisted_script_version_id': result.get('persisted_script_version_id'),
+                    'quality_score': rev.get('score_100'),
+                    'quality_passed': rev.get('passed'),
                     'step_history': result.get('step_history', []),
                     'tokens_consumed': result.get('tokens_consumed', 0)
                 }

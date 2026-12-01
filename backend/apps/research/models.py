@@ -39,8 +39,11 @@ class ResearchSource(BaseTenantModel):
     """
     SOURCE_TYPES = [
         ('YOUTUBE_API', 'YouTube Official Data API'),
+        ('WIKIPEDIA_API', 'Wikipedia Public Knowledge API'),
         ('PUBLIC_METADATA', 'Public Video Metadata'),
         ('COMPETITOR_CHANNEL', 'Competitor Channel Feed'),
+        ('OFFLINE_UNVERIFIED', 'Offline Unverified Reference'),
+        ('HEURISTIC_ESTIMATION', 'Offline Heuristic Seed'),
     ]
 
     topic = models.ForeignKey(ResearchTopic, on_delete=models.CASCADE, related_name='sources')
@@ -51,6 +54,9 @@ class ResearchSource(BaseTenantModel):
     view_count = models.PositiveBigIntegerField(default=0)
     relevance_score = models.FloatField(default=0.0)
     published_at = models.DateTimeField(null=True, blank=True)
+    retrieval_date = models.DateTimeField(null=True, blank=True)
+    supporting_claims = models.JSONField(default=list, blank=True)
+    is_verified_source = models.BooleanField(default=False)
 
     class Meta:
         verbose_name = 'Research Source'
@@ -104,14 +110,30 @@ class ScriptVersion(BaseTenantModel):
     ]
 
     draft = models.ForeignKey('channels.VideoDraft', on_delete=models.CASCADE, related_name='script_versions')
+    parent_version = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='revisions')
     version_number = models.PositiveIntegerField(default=1)
+    title = models.CharField(max_length=255, blank=True, default='')
     language = models.CharField(max_length=8, choices=LANGUAGE_CHOICES, default='en')
     format = models.CharField(max_length=32, choices=FORMAT_CHOICES, default='LONG_FORM')
     hook = models.TextField()
     storyline = models.TextField()
-    scene_breakdown = models.JSONField(default=list, help_text="List of visual cues, audio narrations, and durations")
+    content_points = models.JSONField(default=list, blank=True, help_text="Structured list of distinct content points with claim classifications")
+    sources_notes = models.JSONField(default=list, blank=True, help_text="Verified sources, retrieval dates, and claim safety notes")
+    scene_breakdown = models.JSONField(default=list, help_text="List of visual cues, audio narrations, transitions, and durations")
     full_script_text = models.TextField()
     call_to_action = models.TextField()
+    estimated_duration_sec = models.PositiveIntegerField(default=45)
+    word_count = models.PositiveIntegerField(default=0)
+    pronunciation_notes = models.JSONField(default=list, blank=True)
+    music_mood = models.CharField(max_length=128, blank=True, default='')
+    quality_score = models.FloatField(default=0.0)
+    quality_breakdown = models.JSONField(default=dict, blank=True)
+    detected_issues = models.JSONField(default=list, blank=True)
+    defect_flags = models.JSONField(default=list, blank=True)
+    quality_status = models.CharField(max_length=32, blank=True, default='PENDING_REVIEW')
+    voice_readiness = models.JSONField(default=dict, blank=True)
+    visual_readiness = models.JSONField(default=dict, blank=True)
+    provenance = models.CharField(max_length=64, blank=True, default='PRIMARY_LLM')
 
     class Meta:
         verbose_name = 'Script Version'

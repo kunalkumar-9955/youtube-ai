@@ -80,19 +80,28 @@ class VideoDraft(BaseTenantModel):
     strict human-in-the-loop review before publication.
     """
     STATUS_CHOICES = [
+        ('GENERATING', 'Generating Pipeline'),
+        ('QUALITY_FAILED', 'Quality Gate Failed'),
+        ('NEEDS_REVISION', 'Needs Revision'),
         ('DRAFT', 'Draft / In Progress'),
         ('PENDING_APPROVAL', 'Pending Human Review'),
         ('APPROVED', 'Approved by Human Reviewer'),
+        ('RENDERING', 'Rendering Video'),
+        ('READY_FOR_PREVIEW', 'Ready for Preview'),
         ('REJECTED', 'Rejected'),
         ('PUBLISHED', 'Published to YouTube'),
     ]
 
     channel = models.ForeignKey(YouTubeChannel, on_delete=models.CASCADE, related_name='videos')
+    parent_draft = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='replacements')
     title = models.CharField(max_length=255)
     script = models.TextField(blank=True, default='')
     description = models.TextField(blank=True, default='')
     tags = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='DRAFT')
+    quality_score = models.FloatField(default=0.0)
+    quality_breakdown = models.JSONField(default=dict, blank=True)
+    detected_issues = models.JSONField(default=list, blank=True)
 
     # Security & Integrity: Hash of (title + script + description + tags + video_hash + script_version)
     content_hash = models.CharField(max_length=64, blank=True, null=True, help_text="Cryptographic SHA256 of approved content")
@@ -168,6 +177,9 @@ class VideoDraft(BaseTenantModel):
         """
         if not user or not user.is_authenticated:
             raise PermissionDenied("Authentication required for human approval.")
+
+        if self.status in ('QUALITY_FAILED', 'NEEDS_REVISION', 'REJECTED'):
+            raise ValidationError(f"Approval blocked: Draft status is '{self.status}'. Failed quality scripts cannot be approved.")
 
         # Check membership
         membership = user.memberships.filter(organization=self.organization).first()

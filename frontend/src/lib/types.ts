@@ -80,11 +80,25 @@ export interface VideoDraft {
   organization_name: string;
   channel: string;
   channel_title: string;
+  parent_draft?: string | null;
   title: string;
   script: string;
   description: string;
   tags: string[];
-  status: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'PUBLISHED';
+  status:
+    | 'GENERATING'
+    | 'QUALITY_FAILED'
+    | 'NEEDS_REVISION'
+    | 'DRAFT'
+    | 'PENDING_APPROVAL'
+    | 'APPROVED'
+    | 'RENDERING'
+    | 'READY_FOR_PREVIEW'
+    | 'REJECTED'
+    | 'PUBLISHED';
+  quality_score?: number;
+  quality_breakdown?: Record<string, number>;
+  detected_issues?: string[];
   content_hash: string | null;
   video_file_path?: string | null;
   video_file_hash?: string | null;
@@ -167,19 +181,73 @@ export interface SceneItem {
   visual_cue: string;
   audio_narration: string;
   duration_sec: number;
+  transition?: string;
+  visual_generation_prompt?: string;
+  sfx_suggestion?: string;
+}
+
+export interface ContentPointItem {
+  point_number: number;
+  heading: string;
+  explanation: string;
+  claim_type: string;
 }
 
 export interface ScriptVersion {
   id: string;
   draft: string;
+  draft_title?: string;
+  draft_status?: string;
+  parent_draft?: string | null;
   version_number: number;
+  title?: string;
   language: 'en' | 'hi';
   format: 'SHORTS' | 'LONG_FORM';
   hook: string;
   storyline: string;
+  content_points?: ContentPointItem[];
+  sources_notes?: {
+    sources?: Array<{
+      title: string;
+      channel_title: string;
+      url: string;
+      source_type: string;
+      retrieval_date?: string | null;
+      is_verified_source?: boolean;
+      supporting_claims?: string[];
+    }>;
+    claim_notes?: Array<{
+      claim: string;
+      classification: string;
+      source_note: string;
+    }>;
+    unverified_warnings?: string[];
+    is_verified_research?: boolean;
+  };
   scene_breakdown: SceneItem[];
   full_script_text: string;
   call_to_action: string;
+  estimated_duration_sec?: number;
+  word_count?: number;
+  pronunciation_notes?: string[];
+  music_mood?: string;
+  quality_score?: number;
+  quality_breakdown?: Record<string, number>;
+  detected_issues?: string[];
+  defect_flags?: string[];
+  quality_status?: string;
+  voice_readiness?: {
+    ready?: boolean;
+    word_count?: number;
+    estimated_duration_sec?: number;
+  };
+  visual_readiness?: {
+    ready?: boolean;
+    scenes_count?: number;
+    renderer_mode?: string;
+    is_motion_video?: boolean;
+  };
+  provenance?: string;
   created_at: string;
 }
 

@@ -106,6 +106,7 @@ class TriggerResearchWorkflowView(APIView):
         topic_title = data['topic']
         lang = data.get('language', 'en')
         is_async = data.get('async_execution', False)
+        parent_draft_id = data.get('parent_draft_id')
 
         if is_async:
             from apps.core.tasks import execute_research_workflow_task
@@ -114,7 +115,11 @@ class TriggerResearchWorkflowView(APIView):
                 title=topic_title,
                 defaults={'target_language': lang, 'status': 'PENDING'}
             )
-            task = execute_research_workflow_task.delay(str(topic_obj.id), str(org_id))
+            task = execute_research_workflow_task.delay(
+                str(topic_obj.id),
+                str(org_id),
+                parent_draft_id=str(parent_draft_id) if parent_draft_id else None,
+            )
             return Response({
                 'status': 'queued',
                 'message': 'Research pipeline submitted to background Celery queue.',
@@ -126,7 +131,8 @@ class TriggerResearchWorkflowView(APIView):
         result = run_full_pipeline(
             topic_title=topic_title,
             organization_id=str(org_id),
-            language=lang
+            language=lang,
+            parent_draft_id=str(parent_draft_id) if parent_draft_id else None,
         )
         return Response({
             'status': 'completed',
@@ -134,6 +140,8 @@ class TriggerResearchWorkflowView(APIView):
             'topic': topic_title,
             'ideas_count': len(result.get('content_ideas', [])),
             'script_generated': bool(result.get('script')),
+            'persisted_draft_id': result.get('persisted_draft_id'),
+            'persisted_script_version_id': result.get('persisted_script_version_id'),
             'tokens_consumed': result.get('tokens_consumed', 0),
             'step_history': result.get('step_history', []),
             'errors': result.get('errors', [])

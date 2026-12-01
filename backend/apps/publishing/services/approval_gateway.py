@@ -18,16 +18,21 @@ class HumanApprovalGateway:
     """
 
     ALLOWED_TRANSITIONS = {
+        'GENERATING': ['DRAFT', 'QUALITY_FAILED', 'NEEDS_REVISION', 'PENDING_APPROVAL'],
+        'QUALITY_FAILED': ['NEEDS_REVISION', 'DRAFT', 'REJECTED', 'CANCELLED'],
+        'NEEDS_REVISION': ['DRAFT', 'PENDING_APPROVAL', 'REJECTED', 'CANCELLED'],
         'DRAFT': ['SEO_READY', 'PENDING_APPROVAL', 'CANCELLED'],
         'SEO_READY': ['READY_FOR_REVIEW', 'PENDING_APPROVAL', 'DRAFT', 'CANCELLED'],
         'READY_FOR_REVIEW': ['PENDING_APPROVAL', 'REJECTED', 'DRAFT', 'CANCELLED'],
-        'PENDING_APPROVAL': ['APPROVED', 'REJECTED', 'DRAFT', 'CANCELLED'],
-        'APPROVED': ['SCHEDULED', 'UPLOADING', 'REJECTED', 'CANCELLED'],
+        'PENDING_APPROVAL': ['APPROVED', 'REJECTED', 'NEEDS_REVISION', 'DRAFT', 'CANCELLED'],
+        'APPROVED': ['RENDERING', 'READY_FOR_PREVIEW', 'SCHEDULED', 'UPLOADING', 'REJECTED', 'CANCELLED'],
+        'RENDERING': ['READY_FOR_PREVIEW', 'APPROVED', 'FAILED'],
+        'READY_FOR_PREVIEW': ['APPROVED', 'SCHEDULED', 'UPLOADING', 'REJECTED'],
         'SCHEDULED': ['UPLOADING', 'CANCELLED', 'REJECTED'],
         'UPLOADING': ['UPLOADED_PRIVATE', 'PUBLISHED', 'FAILED', 'CANCELLED'],
         'UPLOADED_PRIVATE': ['PUBLISHED', 'CANCELLED'],
         'PUBLISHED': [],  # Terminal success
-        'REJECTED': ['DRAFT', 'PENDING_APPROVAL'],
+        'REJECTED': ['DRAFT', 'NEEDS_REVISION', 'PENDING_APPROVAL'],
         'FAILED': ['DRAFT', 'PENDING_APPROVAL', 'CANCELLED'],
         'CANCELLED': ['DRAFT'],
     }
@@ -75,6 +80,11 @@ class HumanApprovalGateway:
         """
         if not self.check_user_permission(user, draft.organization, 'approve'):
             raise PermissionDenied("User lacks reviewer permissions to approve video content.")
+
+        if draft.status in ('QUALITY_FAILED', 'NEEDS_REVISION', 'REJECTED'):
+            raise ValidationError(
+                f"Approval blocked: Draft status is '{draft.status}'. Failed quality scripts cannot be approved."
+            )
 
         if is_public_authorized and not self.check_user_permission(user, draft.organization, 'publish_public'):
             raise PermissionDenied("Only Organization Owners or Admins can authorize PUBLIC broadcasting.")

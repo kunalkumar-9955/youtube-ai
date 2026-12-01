@@ -175,7 +175,9 @@ export default function ApprovalsPage() {
                     {/* Approve Button */}
                     <button
                       onClick={() => setApprovalModalOpen(true)}
-                      className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-4 py-2 rounded-lg text-xs transition-colors flex items-center gap-1.5 shadow-md shadow-emerald-950/40"
+                      disabled={['QUALITY_FAILED', 'NEEDS_REVISION', 'REJECTED', 'GENERATING'].includes(selectedDraft.status)}
+                      title={['QUALITY_FAILED', 'NEEDS_REVISION', 'REJECTED'].includes(selectedDraft.status) ? 'Blocked: Draft did not pass quality gate' : 'Grant human approval'}
+                      className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-medium px-4 py-2 rounded-lg text-xs transition-colors flex items-center gap-1.5 shadow-md shadow-emerald-950/40"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" /> Approve Draft
                     </button>

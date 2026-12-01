@@ -4,11 +4,12 @@ import time
 from typing import Any, Dict, List, Optional
 from .base import BaseAIProvider
 
+
 class FallbackAIProvider(BaseAIProvider):
     """
-    Local zero-network fallback provider.
-    Ensures that development and automated tests run seamlessly without crashing
-    even when the local Ollama daemon is starting, downloading, or in standby.
+    Local zero-network fallback provider grounded by TopicKnowledgeService.
+    Follows identical structured schemas, claim classifications, and ScriptQualityGate
+    standards as the primary Ollama provider. Never manufactures citations or filler.
     """
     def __init__(self, model_name: str = "local-simulated-qwen2.5:3b"):
         super().__init__(model_name=model_name)
@@ -22,164 +23,391 @@ class FallbackAIProvider(BaseAIProvider):
             'target_model': self.model_name,
             'target_model_ready': False,
             'is_real_ai': False,
-            'warning': 'Ollama service is offline on 127.0.0.1:11434. Real LLM inference is not active. Using deterministic heuristic simulation.',
+            'warning': 'Ollama service is offline or timed out. Real LLM inference is inactive; using grounded deterministic fallback.',
         }
 
     def _extract_topic(self, prompt: str) -> str:
-        m = re.search(r"विषय\s*\(Topic\):\s*([^\n\r]+)", prompt, re.IGNORECASE)
-        if m:
-            return m.group(1).strip()
-        m = re.search(r"वीडियो\s*शीर्षक\s*\(Title\):\s*([^\n\r]+)", prompt, re.IGNORECASE)
-        if m:
-            return m.group(1).strip()
-        m = re.search(r"Script\s*Title:\s*([^\n\r]+)", prompt, re.IGNORECASE)
-        if m:
-            return m.group(1).strip()
-        m = re.search(r"topic\s*['\"]([^'\"]+)['\"]", prompt, re.IGNORECASE)
-        if m:
-            return m.group(1).strip()
-        m = re.search(r"Topic:\s*([^\n\r]+)", prompt, re.IGNORECASE)
-        if m:
-            return m.group(1).strip()
-        m = re.search(r"Idea Title:\s*([^\n\r]+)", prompt, re.IGNORECASE)
-        if m:
-            return m.group(1).strip()
-        return "YouTube Growth Strategy"
+        patterns = [
+            r"विषय\s*\(Topic\):\s*([^\n\r]+)",
+            r"मूल\s*विषय:\s*([^\n\r]+)",
+            r"वीडियो\s*शीर्षक\s*\(Title\):\s*([^\n\r]+)",
+            r"Script\s*Title:\s*([^\n\r]+)",
+            r"topic\s*['\"]([^'\"]+)['\"]",
+            r"Topic:\s*([^\n\r]+)",
+            r"Idea Title:\s*([^\n\r]+)",
+        ]
+        for pat in patterns:
+            m = re.search(pat, prompt, re.IGNORECASE)
+            if m:
+                return m.group(1).strip().strip("'\"")
+        return "General Topic"
 
     def _is_hindi(self, prompt: str, system_prompt: Optional[str] = None) -> bool:
-        if "Language: hi" in prompt or "language: hi" in prompt.lower():
+        if re.search(r"Language:\s*hi\b", prompt, re.IGNORECASE):
             return True
-        if "Hindi" in (system_prompt or '') or "Hindi" in prompt:
+        if "देवनागरी हिंदी" in prompt or "Hindi" in (system_prompt or ''):
             return True
         return any('\u0900' <= char <= '\u097f' for char in prompt)
+
+    def _extract_factual_points_from_prompt(self, prompt: str) -> List[Dict[str, str]]:
+        """Extracts grounded facts or points passed from Agent 1 -> Agent 4."""
+        points: List[Dict[str, str]] = []
+        for m in re.finditer(r'\[POINT\s*(\d+)\]\s*([^|\n]+)\|\s*([^|\n]+)\|\s*([^\n]+)', prompt):
+            points.append({
+                'heading': m.group(2).strip(),
+                'claim_type': m.group(3).strip(),
+                'explanation': m.group(4).strip(),
+            })
+        return points
+
+    def _build_general_points(self, topic: str, knowledge: Dict[str, Any], is_hindi: bool) -> List[Dict[str, str]]:
+        """Builds distinct, non-repetitive content points from TopicKnowledgeService output."""
+        ref_points = knowledge.get('reference_points', [])
+        if ref_points:
+            return [
+                {
+                    'heading': pt['heading'],
+                    'claim_type': pt['claim_type'],
+                    'explanation': pt['explanation'],
+                }
+                for pt in ref_points
+            ]
+
+        # Build points from genuine retrieved Wikipedia claims if available
+        claims = knowledge.get('claim_notes', [])
+        if claims:
+            built = []
+            for idx, cn in enumerate(claims[:5], start=1):
+                claim_txt = cn.get('claim', '').strip()
+                src_note = cn.get('source_note', 'Wikipedia')
+                if claim_txt:
+                    built.append({
+                        'heading': f"मुख्य तथ्य {idx} ({src_note})" if is_hindi else f"Key Insight {idx} ({src_note})",
+                        'claim_type': cn.get('classification', 'FACTUAL_VERIFIED'),
+                        'explanation': claim_txt if claim_txt.endswith(('।', '.')) else f"{claim_txt}{'।' if is_hindi else '.'}",
+                    })
+            if built:
+                return built
+
+        # Topic-specific non-filler fallback outline for any arbitrary domain (never generic "YouTube Growth")
+        if is_hindi:
+            return [
+                {
+                    'heading': f"{topic} की मूल परिभाषा और पृष्ठभूमि",
+                    'claim_type': 'TRADITIONAL_BELIEF' if knowledge.get('is_mythology') else 'UNVERIFIED_CLAIM',
+                    'explanation': f"संदर्भ नोट: '{topic}' को समझने के लिए सबसे पहले इसके मूल सिद्धांत, ऐतिहासिक या सांस्कृतिक पृष्ठभूमि और मुख्य उद्देश्य को स्पष्ट करना आवश्यक है।",
+                },
+                {
+                    'heading': f"{topic} का व्यावहारिक उपयोग और प्रभाव",
+                    'claim_type': 'SYMBOLIC_INTERPRETATION' if knowledge.get('is_mythology') else 'UNVERIFIED_CLAIM',
+                    'explanation': f"दैनिक जीवन और संबंधित क्षेत्र में {topic} के वास्तविक अनुप्रयोग तथा इसकी सीमाओं को संतुलित दृष्टिकोण से समझना महत्वपूर्ण है।",
+                },
+            ]
+        return [
+            {
+                'heading': f"Core Definition of {topic}",
+                'claim_type': 'UNVERIFIED_CLAIM',
+                'explanation': f"At its foundation, {topic} addresses a specific problem space by organizing core concepts into measurable steps.",
+            },
+            {
+                'heading': f"Practical Implications of {topic}",
+                'claim_type': 'UNVERIFIED_CLAIM',
+                'explanation': f"Evaluating {topic} requires separating verifiable mechanisms from unconfirmed claims before applying it in production.",
+            },
+            {
+                'heading': f"Common Misconceptions Around {topic}",
+                'claim_type': 'UNVERIFIED_CLAIM',
+                'explanation': f"Many discussions overlook key trade-offs in {topic}; verifying primary documentation prevents costly mistakes.",
+            },
+        ]
 
     def generate(self, prompt: str, system_prompt: Optional[str] = None, **kwargs) -> Dict[str, Any]:
         start = time.perf_counter()
         topic = self._extract_topic(prompt)
         is_hindi = self._is_hindi(prompt, system_prompt)
+        sys_str = system_prompt or ''
 
-        # Check if structured JSON was requested
-        if kwargs.get('format') == 'json' or 'JSON' in (system_prompt or ''):
-            if 'ResearchReport' in (system_prompt or ''):
+        if kwargs.get('format') == 'json' or 'JSON' in sys_str:
+            from apps.research.services.knowledge_service import TopicKnowledgeService
+            ks = TopicKnowledgeService()
+
+            if 'ResearchReport' in sys_str:
+                knowledge = ks.gather_topic_research(topic, language='hi' if is_hindi else 'en')
+                is_myth = knowledge.get('is_mythology', False)
+                category = (
+                    "भारतीय संस्कृति एवं पौराणिक मान्यताएँ" if (is_hindi and is_myth)
+                    else ("शैक्षिक एवं सामान्य ज्ञान" if is_hindi else ("Mythology & Culture" if is_myth else "Technology & Education"))
+                )
+                sources_list = []
+                for s in knowledge.get('sources', []):
+                    sources_list.append({
+                        "title": s.get('title', topic),
+                        "channel_title": s.get('channel_title', 'Public Reference'),
+                        "view_count": s.get('view_count', 0),
+                        "url": s.get('url', ''),
+                        "relevance_score": s.get('relevance_score', 0.85),
+                        "source_type": s.get('source_type', 'OFFLINE_UNVERIFIED'),
+                        "retrieval_date": s.get('retrieval_date'),
+                        "supporting_claims": s.get('supporting_claims', []),
+                        "is_verified_source": s.get('is_verified_source', False),
+                    })
+
+                insights = [cn['claim'] for cn in knowledge.get('claim_notes', [])[:4]]
+                if not insights:
+                    insights = [
+                        f"'{topic}' विषय पर स्पष्ट, तथ्यात्मक और संदर्भ-आधारित जानकारी प्रस्तुत करना आवश्यक है।" if is_hindi
+                        else f"Audience seeks clear, grounded explanations for '{topic}' without fluff."
+                    ]
+
                 mock_json = {
                     "primary_topic": topic,
-                    "category": "पौराणिक मान्यताएँ एवं सनातन ज्ञान" if is_hindi else "Education & Technology",
-                    "target_audience": "हिंदी भाषी दर्शक, सनातन धर्म एवं पौराणिक रहस्यों में रुचि रखने वाले लोग" if is_hindi else f"Viewers interested in {topic}",
-                    "sources_analyzed": [
-                        {
-                            "title": f"Complete Guide: {topic}" if not is_hindi else f"{topic} — सम्पूर्ण प्रामाणिक विश्लेषण",
-                            "channel_title": "सनातन दिव्य ज्ञान" if is_hindi else "TubePilot Masterclass",
-                            "view_count": 45000,
-                            "url": "https://youtube.com/watch?v=sample1",
-                            "relevance_score": 0.95
-                        }
-                    ],
-                    "core_insights": [
-                        f"'{topic}' विषय पर दर्शक प्रामाणिक संदर्भ और गहन विश्लेषण जानने में गहरी रुचि रखते हैं।" if is_hindi else f"High audience retention and engagement for structured breakdowns of '{topic}'.",
-                        "प्रथम 5 सेकंड का रहस्यमयी हुक दर्शकों का रिटेंशन 50% से अधिक बढ़ा देता है।" if is_hindi else "Opening 5-second hook increases average watch time by over 50%."
-                    ]
+                    "category": category,
+                    "target_audience": (
+                        f"हिंदी भाषी दर्शक जो '{topic}' के बारे में प्रामाणिक और सरल जानकारी चाहते हैं"
+                        if is_hindi else f"Viewers seeking structured, accurate insights on {topic}"
+                    ),
+                    "sources_analyzed": sources_list,
+                    "core_insights": insights,
+                    "claim_notes": knowledge.get('claim_notes', [])[:8],
+                    "unverified_warnings": knowledge.get('unverified_warnings', []),
+                    "is_verified_research": knowledge.get('is_verified_research', False),
+                    "provenance": "FALLBACK_SIMULATED",
                 }
-            elif 'TopicAngle' in (system_prompt or '') or 'Topic' in (system_prompt or ''):
-                mock_json = {
-                    "angles": [
-                        {
-                            "angle_title": f"{topic}: 5 अनसुलझे रहस्य और सच" if is_hindi else f"The Hidden Architecture of {topic}",
-                            "hook_concept": f"क्या आप जानते हैं कि {topic} के पीछे का वास्तविक रहस्य क्या है?" if is_hindi else f"Why most creators fail with {topic} and the exact framework to fix it.",
-                            "relevance_score": 0.96,
-                            "why_it_works": "सीधे दर्शकों की जिज्ञासा और आस्था को जोड़ता है।" if is_hindi else "Directly attacks viewer misconceptions with high retention."
-                        },
-                        {
-                            "angle_title": f"{topic}: पौराणिक कथाओं का वैज्ञानिक और दार्शनिक अर्थ" if is_hindi else f"Step-by-Step Breakdown: Mastering {topic}",
-                            "hook_concept": f"सदियों पुरानी मान्यताओं के पीछे छुपा गहरा विज्ञान जो हर किसी को जानना चाहिए।" if is_hindi else f"Actionable workflow for {topic} without recurring cloud costs.",
-                            "relevance_score": 0.91,
-                            "why_it_works": "विश्वसनीयता और ज्ञानवर्धक दृष्टिकोण प्रस्तुत करता है।" if is_hindi else "Builds immediate authority and audience trust."
-                        }
-                    ]
-                }
-            elif 'ContentIdeaList' in (system_prompt or ''):
-                mock_json = {
-                    "ideas": [
-                        {
-                            "title": f"{topic} (विस्तृत विश्लेषण)" if is_hindi else f"The Complete Blueprint for {topic}",
-                            "format": "LONG_FORM",
-                            "audience_profile": "गहन ज्ञान और प्रामाणिक व्याख्या चाहने वाले दर्शक" if is_hindi else f"Target audience actively searching for {topic}",
-                            "content_angle": "प्रामाणिक शास्त्रों एवं संदर्भों पर आधारित विश्लेषण" if is_hindi else "Comprehensive end-to-end breakdown",
-                            "hook": f"आज हम उजागर करेंगे {topic} से जुड़े वो रहस्य जो बहुत कम लोग जानते हैं।" if is_hindi else f"Everything you need to know about {topic} in one concise guide.",
-                            "estimated_duration_sec": 720,
-                            "rationale": "उच्च खोज रुचि और दर्शकों का गहरा जुड़ाव।" if is_hindi else f"High search volume and high engagement potential for {topic}."
-                        },
-                        {
-                            "title": f"{topic} — 60 सेकंड में जानें 3 मुख्य बातें" if is_hindi else f"3 Key Insights on {topic} (Shorts)",
-                            "format": "SHORTS",
-                            "audience_profile": "त्वरित और रोचक ज्ञान चाहने वाले दर्शक" if is_hindi else "Fast-paced mobile viewers",
-                            "content_angle": "तीव्र गति और रहस्यमयी तथ्यों पर आधारित शॉर्ट्स" if is_hindi else "Fast-paced 60-second summary",
-                            "hook": f"सिर्फ 60 सेकंड में जानिए {topic} का सबसे बड़ा रहस्य!" if is_hindi else f"Did you know this fascinating fact about {topic}?",
-                            "estimated_duration_sec": 55,
-                            "rationale": "शॉर्ट्स फीड में अत्यधिक वायरल होने की क्षमता।" if is_hindi else "High viral engagement on short-form feeds."
-                        }
-                    ]
-                }
-            elif 'ScriptOutput' in (system_prompt or ''):
+
+            elif 'TopicAngles' in sys_str or 'TopicAngle' in sys_str:
+                is_myth = ks.is_mythology_or_religious(topic)
                 if is_hindi:
-                    hook_text = f"क्या आप जानते हैं कि {topic} के पीछे का वास्तविक और गहरा पौराणिक रहस्य क्या है?"
-                    storyline_text = f"{topic} के प्राचीन संदर्भ, आध्यात्मिक प्रतीक और लोक मान्यताओं का प्रामाणिक विश्लेषण।"
-                    scene1_narr = f"हर हर महादेव। सनातन धर्म में {topic} केवल कथाएँ नहीं हैं, बल्कि इनके पीछे छुपा है सृष्टि और जीवन का शाश्वत दर्शन।"
-                    scene2_narr = "पौराणिक ग्रंथों और मान्यताओं के अनुसार, इन रहस्यों को समझकर हम भारतीय संस्कृति के मूल तत्व और भक्ति मार्ग को आत्मसात कर सकते हैं।"
-                    cta_text = "यदि आपको यह आध्यात्मिक विश्लेषण पसंद आया, तो वीडियो को लाइक करें, कमेंट में हर हर महादेव लिखें और चैनल को सब्सक्राइब करें।"
-                    full_text = (
-                        f"{hook_text}\n\n"
-                        f"{scene1_narr}\n\n"
-                        f"{scene2_narr}\n\n"
-                        f"{cta_text}"
-                    )
+                    mock_json = {
+                        "angles": [
+                            {
+                                "angle_title": f"{topic}: प्रत्येक प्रतीक और मान्यता का स्पष्ट अर्थ",
+                                "hook_concept": f"क्या आप {topic} के पीछे छिपे वास्तविक सांस्कृतिक और दार्शनिक अर्थ को जानते हैं?",
+                                "relevance_score": 0.96,
+                                "why_it_works": "बिना किसी अनावश्यक अतिशयोक्ति के सीधे विषय के मुख्य बिंदुओं की व्याख्या करता है।"
+                            },
+                            {
+                                "angle_title": f"{topic} — पौराणिक कथाएँ बनाम प्रतीकात्मक दर्शन",
+                                "hook_concept": f"{topic} में कौन-सी बात परंपरागत विश्वास है और किसका दार्शनिक महत्व है?",
+                                "relevance_score": 0.92,
+                                "why_it_works": "कथा, परंपरा और प्रतीकात्मक व्याख्या के बीच स्पष्ट अंतर बताता है।"
+                            }
+                        ]
+                    } if is_myth else {
+                        "angles": [
+                            {
+                                "angle_title": f"{topic}: मुख्य तथ्य और व्यावहारिक समझ",
+                                "hook_concept": f"{topic} को सरल और सटीक उदाहरणों के साथ कैसे समझें?",
+                                "relevance_score": 0.93,
+                                "why_it_works": "सीधे विषय-केंद्रित और उपयोगी जानकारी प्रदान करता है।"
+                            },
+                            {
+                                "angle_title": f"{topic} से जुड़े महत्वपूर्ण प्रश्न और उनके उत्तर",
+                                "hook_concept": f"{topic} के बारे में सबसे महत्वपूर्ण बातें जो हर दर्शक को जाननी चाहिए।",
+                                "relevance_score": 0.89,
+                                "why_it_works": "जिज्ञासा और स्पष्ट तथ्यात्मक संरचना का संतुलन बनाता है।"
+                            }
+                        ]
+                    }
                 else:
-                    hook_text = f"Why {topic} matters more than ever in 2026."
-                    storyline_text = f"A structured journey unpacking the core principles of {topic}."
-                    scene1_narr = f"Welcome back. Today we are diving deep into {topic}."
-                    scene2_narr = f"Understanding the key elements of {topic} is critical for real results."
-                    cta_text = "Subscribe for more deep dives and leave your thoughts below."
-                    full_text = (
-                        f"{hook_text}\n\n"
-                        f"{scene1_narr}\n\n"
-                        f"{scene2_narr}\n\n"
-                        f"{cta_text}"
+                    mock_json = {
+                        "angles": [
+                            {
+                                "angle_title": f"{topic}: Core Principles & Practical Breakdown",
+                                "hook_concept": f"What actually makes {topic} work—and where do common explanations fall short?",
+                                "relevance_score": 0.94,
+                                "why_it_works": "Focuses directly on substance over vague hype."
+                            },
+                            {
+                                "angle_title": f"Step-by-Step Guide to Understanding {topic}",
+                                "hook_concept": f"Three verifiable facts about {topic} explained clearly.",
+                                "relevance_score": 0.90,
+                                "why_it_works": "Clear, structured retention arc."
+                            }
+                        ]
+                    }
+
+            elif 'ContentIdeaList' in sys_str:
+                req_n = ks.extract_requested_point_count(topic)
+                if is_hindi:
+                    shorts_title = f"{topic}" if len(topic) <= 75 else f"{topic[:70]}..."
+                    long_title = f"{topic}: सम्पूर्ण संदर्भ और विस्तृत व्याख्या"
+                    mock_json = {
+                        "ideas": [
+                            {
+                                "title": shorts_title,
+                                "format": "SHORTS",
+                                "audience_profile": "त्वरित और सटीक ज्ञान चाहने वाले हिंदी दर्शक",
+                                "content_angle": f"{req_n or 3} स्पष्ट और संक्षिप्त बिंदुओं में मुख्य अर्थ की व्याख्या",
+                                "hook": f"क्या आप {topic} के पीछे छिपे वास्तविक अर्थ को जानते हैं? आइए जानते हैं।",
+                                "estimated_duration_sec": 55,
+                                "rationale": "कम समय में प्रत्येक बिंदु की स्पष्ट और सटीक प्रस्तुति।"
+                            },
+                            {
+                                "title": long_title,
+                                "format": "LONG_FORM",
+                                "audience_profile": "गहन संदर्भ और पौराणिक या तथ्यात्मक पृष्ठभूमि जानने के इच्छुक दर्शक",
+                                "content_angle": "प्रत्येक बिंदु का अध्याय-वार और संदर्भ-आधारित विश्लेषण",
+                                "hook": f"आज के इस विस्तृत वीडियो में हम {topic} के हर पहलू को प्रमाणिक संदर्भों के साथ समझेंगे।",
+                                "estimated_duration_sec": 360,
+                                "rationale": "लॉन्ग-फॉर्म दर्शकों के लिए गहन और संतुलित जानकारी।"
+                            }
+                        ]
+                    }
+                else:
+                    mock_json = {
+                        "ideas": [
+                            {
+                                "title": f"{topic}: Key Points Explained Clearly",
+                                "format": "SHORTS",
+                                "audience_profile": f"Viewers looking for concise, accurate insights on {topic}",
+                                "content_angle": "Focused multi-point breakdown with clear examples",
+                                "hook": f"Let's unpack the real facts behind {topic} in under a minute.",
+                                "estimated_duration_sec": 55,
+                                "rationale": "High retention through dense, zero-filler points."
+                            },
+                            {
+                                "title": f"{topic}: Complete Analysis & Evidence Review",
+                                "format": "LONG_FORM",
+                                "audience_profile": f"Deep-dive learners researching {topic}",
+                                "content_angle": "Structured chapters with explicit source notes",
+                                "hook": f"Here is the complete, source-backed breakdown of {topic}.",
+                                "estimated_duration_sec": 420,
+                                "rationale": "High watch time for comprehensive tutorials and explainers."
+                            }
+                        ]
+                    }
+
+            elif 'ScriptOutput' in sys_str:
+                from apps.ai_engine.services.quality_gate import estimate_spoken_duration
+                fmt = "SHORTS" if "SHORTS" in prompt.upper() else "LONG_FORM"
+                points = self._extract_factual_points_from_prompt(prompt)
+                knowledge = ks.gather_topic_research(topic, language='hi' if is_hindi else 'en')
+                if not points:
+                    points = self._build_general_points(topic, knowledge, is_hindi)
+
+                is_myth = knowledge.get('is_mythology', False)
+
+                if is_hindi:
+                    hook_text = f"क्या आप {topic} के पीछे छिपे वास्तविक अर्थ को जानते हैं?"
+                    intro_text = (
+                        f"आइए परंपरा और पौराणिक कथाओं के संदर्भ में इन्हें सरल शब्दों में समझते हैं।"
+                        if is_myth else f"आइए {topic} से जुड़े मुख्य तथ्यों को सरल और सटीक क्रम में समझते हैं।"
                     )
+                    cta_text = "अगर यह जानकारी उपयोगी लगी, तो वीडियो को लाइक करें और ऐसी ही सटीक जानकारी के लिए चैनल को सब्सक्राइब करें।"
+                    storyline_text = f"{topic} के मुख्य बिंदुओं, संदर्भों और उनके वास्तविक अर्थ की क्रमबद्ध प्रस्तुति।"
+                else:
+                    hook_text = f"Have you ever wondered what actually drives {topic}?"
+                    intro_text = f"Let's break down the essential facts and context behind {topic} without unnecessary filler."
+                    cta_text = "If you found this breakdown informative, like this video and subscribe for more verified insights."
+                    storyline_text = f"Structured multi-point explanation of {topic} with clear context."
+
+                structured_points = []
+                scenes = []
+                # Scene 1: Hook + Intro
+                scenes.append({
+                    "scene_number": 1,
+                    "visual_cue": f"मुख्य शीर्षक कार्ड एवं विषय से संबंधित पृष्ठभूमि चित्रण: {topic}" if is_hindi else f"Title slate & contextual visual for {topic}",
+                    "narration": f"{hook_text} {intro_text}",
+                    "estimated_duration_sec": 8,
+                    "transition": "CROSSFADE",
+                    "visual_generation_prompt": f"Calm respectful cultural illustration representing {topic}, high-contrast readable typography slate" if is_hindi else f"Clean editorial motion card introducing {topic}",
+                    "sfx_suggestion": "Soft ambient chime"
+                })
+
+                narration_paragraphs = [hook_text, intro_text]
+                for idx, pt in enumerate(points, start=1):
+                    heading = pt['heading']
+                    explanation = pt['explanation']
+                    ctype = pt.get('claim_type', 'FACTUAL_VERIFIED')
+                    structured_points.append({
+                        "point_number": idx,
+                        "heading": heading,
+                        "explanation": explanation,
+                        "claim_type": ctype,
+                    })
+                    point_narr = f"{idx}. {heading} — {explanation}"
+                    narration_paragraphs.append(point_narr)
+                    est_pt_dur = max(estimate_spoken_duration(point_narr, 'hi' if is_hindi else 'en')['estimated_duration_sec'], 7)
+                    scenes.append({
+                        "scene_number": idx + 1,
+                        "visual_cue": f"बिंदु {idx}: '{heading}' का प्रतीकात्मक या विषयगत चित्रण एवं मुख्य कीवर्ड।" if is_hindi else f"Point {idx}: Diagram or visual card illustrating '{heading}'.",
+                        "narration": point_narr,
+                        "estimated_duration_sec": est_pt_dur,
+                        "transition": "SLIDE_LEFT",
+                        "visual_generation_prompt": f"Editorial illustration highlighting {heading}, clear visual focal point, no overlaid English clutter",
+                        "sfx_suggestion": "Subtle transition whoosh"
+                    })
+
+                # Closing Scene: CTA
+                scenes.append({
+                    "scene_number": len(scenes) + 1,
+                    "visual_cue": "सारांश कार्ड एवं सब्सक्राइब कॉल-टू-एक्शन आइकन।" if is_hindi else "Summary card with clean Subscribe CTA overlay.",
+                    "narration": cta_text,
+                    "estimated_duration_sec": 6,
+                    "transition": "FADE_OUT",
+                    "visual_generation_prompt": "Clean outro card with subtle subscribe icon and key takeaway text",
+                    "sfx_suggestion": "Soft outro tone"
+                })
+                narration_paragraphs.append(cta_text)
+                full_text = "\n\n".join(narration_paragraphs)
+
+                dur_stats = estimate_spoken_duration(full_text, 'hi' if is_hindi else 'en')
+                total_scene_dur = sum(s['estimated_duration_sec'] for s in scenes)
+                rec_note = None
+                if fmt == 'SHORTS' and dur_stats['estimated_duration_sec'] > 60:
+                    rec_note = f"Spoken word count ({dur_stats['word_count']} words, ~{dur_stats['estimated_duration_sec']}s) exceeds 60s; consider a 70-75s extended cut or converting to LONG_FORM rather than dropping factual depth."
+
+                pron_notes = []
+                if is_hindi and is_myth:
+                    pron_notes = [
+                        "पौराणिक (Pau-raa-nik) — स्पष्ट उच्चारण रखें",
+                        "नीलकंठ (Neel-kanth) — 'कं' पर हल्का अनुस्वार",
+                        "त्रिशूल (Tri-shool) — दीर्घ 'ऊ' पर बल",
+                        "जटाओं (Ja-taa-on) — स्वाभाविक विराम के साथ",
+                    ]
 
                 mock_json = {
                     "title": topic,
                     "language": "hi" if is_hindi else "en",
-                    "format": "SHORTS" if "Shorts" in prompt else "LONG_FORM",
+                    "format": fmt,
                     "hook": hook_text,
                     "storyline": storyline_text,
-                    "scenes": [
-                        {
-                            "scene_number": 1,
-                            "visual_cue": "दिव्य पृष्ठभूमि और पवित्र प्रतीकों का दृश्य।" if is_hindi else "Opening cinematic visual cue.",
-                            "narration": scene1_narr,
-                            "estimated_duration_sec": 15
-                        },
-                        {
-                            "scene_number": 2,
-                            "visual_cue": "प्राचीन शास्त्रों और ऐतिहासिक स्थलों का चित्रण।" if is_hindi else "Diagram highlighting core concepts.",
-                            "narration": scene2_narr,
-                            "estimated_duration_sec": 25
-                        }
-                    ],
+                    "content_points": structured_points,
+                    "scenes": scenes,
                     "call_to_action": cta_text,
-                    "full_script_text": full_text
+                    "full_script_text": full_text,
+                    "estimated_duration_sec": total_scene_dur,
+                    "word_count": dur_stats['word_count'],
+                    "music_mood": "Calm meditative tanpura & flute ambient pad" if (is_hindi and is_myth) else "Subtle lo-fi documentary ambient",
+                    "pronunciation_notes": pron_notes,
+                    "recommended_duration_note": rec_note,
+                    "provenance": "FALLBACK_SIMULATED",
                 }
-            elif 'QualityReviewResult' in (system_prompt or ''):
+
+            elif 'QualityReviewResult' in sys_str:
+                gate_failed = "Gate Result: FAILED" in prompt
+                gate_issues = ""
+                m_iss = re.search(r"Gate Issues:\s*([^\n]+)", prompt)
+                if m_iss:
+                    gate_issues = m_iss.group(1).strip()
+
                 mock_json = {
-                    "passed": True,
-                    "compliance_score": 0.98,
+                    "passed": not gate_failed,
+                    "compliance_score": 0.40 if gate_failed else 0.90,
+                    "score_100": 40 if gate_failed else 90,
+                    "score_breakdown": {},
+                    "defect_flags": [] if not gate_failed else ["DETERMINISTIC_GATE_FAILED"],
+                    "rejection_reasons": [gate_issues] if gate_failed and gate_issues != "None" else [],
                     "human_approval_required": True,
-                    "notes": f"Script on '{topic}' adheres to all safety rules. Clear hook and CTA. Ready for creator sign-off."
+                    "notes": f"Quality gate flagged issues: {gate_issues}" if gate_failed else f"Script on '{topic}' passed deterministic safety and quality evaluation. Human sign-off required.",
+                    "revision_suggestions": gate_issues if gate_failed else None,
+                    "review_provenance": "FALLBACK_WITH_DETERMINISTIC_GATE",
                 }
             else:
-                mock_json = {"status": "success", "content": f"Simulated generation for {topic}"}
-            response_text = json.dumps(mock_json)
+                mock_json = {"status": "success", "content": f"Fallback generation for {topic}"}
+            response_text = json.dumps(mock_json, ensure_ascii=False)
         else:
-            response_text = f"[SIMULATED HEURISTIC - REAL OLLAMA OFFLINE]\nSimulated response for prompt: {prompt[:80]}"
+            response_text = f"[FALLBACK MODE]\nResponse for topic '{topic}': {prompt[:100]}"
 
         latency = round((time.perf_counter() - start) * 1000, 2)
         return {

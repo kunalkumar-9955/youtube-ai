@@ -56,12 +56,39 @@ class BaseAIProvider(ABC):
             logger.warning("Prompt truncated from %d to %d chars to preserve context window.", len(prompt), MAX_PROMPT_CHARS)
             prompt = prompt[:MAX_PROMPT_CHARS] + "\n...[TRUNCATED TO PRESERVE CONTEXT WINDOW]"
 
-        schema_json = json.dumps(schema.model_json_schema(), indent=2)
+        # Build compact JSON field specification including nested BaseModel shapes so 3B local
+        # models populate exact object keys rather than echoing $defs schema metadata.
+        def _describe_annotation(ann_obj) -> str:
+            origin = getattr(ann_obj, '__origin__', None)
+            args = getattr(ann_obj, '__args__', ())
+            if origin is list and args:
+                inner = args[0]
+                if isinstance(inner, type) and issubclass(inner, BaseModel):
+                    inner_keys = ", ".join(
+                        f'"{k}": <{getattr(v.annotation, "__name__", str(v.annotation))}>'
+                        for k, v in inner.model_fields.items()
+                    )
+                    return f"[{{ {inner_keys} }}]"
+                return f"[{getattr(inner, '__name__', str(inner))}]"
+            if isinstance(ann_obj, type) and issubclass(ann_obj, BaseModel):
+                inner_keys = ", ".join(
+                    f'"{k}": <{getattr(v.annotation, "__name__", str(v.annotation))}>'
+                    for k, v in ann_obj.model_fields.items()
+                )
+                return f"{{ {inner_keys} }}"
+            return f"<{getattr(ann_obj, '__name__', str(ann_obj)).replace('typing.', '')}>"
+
+        field_lines = []
+        for fname, finfo in schema.model_fields.items():
+            shape = _describe_annotation(finfo.annotation)
+            field_lines.append(f'  "{fname}": {shape}')
+        compact_spec = "{\n" + ",\n".join(field_lines) + "\n}"
+
         system_instruction = (
             f"{system_prompt or ''}\n\n"
-            f"IMPORTANT: You must respond ONLY with a valid JSON object matching this schema:\n"
-            f"{schema_json}\n"
-            f"Do not include any commentary, Markdown backticks, or text before or after the JSON."
+            f"IMPORTANT: Respond ONLY with a valid JSON data object (NOT a JSON schema) following this exact structure:\n"
+            f"{compact_spec}\n"
+            f"Schema class: {schema.__name__}. No markdown backticks, no prose."
         )
 
         last_error = None

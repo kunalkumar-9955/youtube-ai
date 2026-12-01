@@ -102,61 +102,46 @@ class YouTubeResearchService:
                     'warning': "YouTube Data API connection failed. Real data unavailable.",
                 }
 
-        # Offline Heuristic Mode: API Key is missing.
-        # Explicitly tag as HEURISTIC_ESTIMATION and DO NOT invent fake metrics.
-        logger.info("YOUTUBE_API_KEY unconfigured; returning synthetic offline topic seeds for query: %s", query)
-        is_hindi = any('\u0900' <= c <= '\u097f' for c in query)
-        if is_hindi:
-            synthetic_seeds = [
-                {
-                    'title': f"{query} — सम्पूर्ण प्रामाणिक पौराणिक कथा एवं रहस्य",
-                    'channel_title': "सनातन ज्ञान दर्शन (Simulated)",
-                    'published_at': None,
-                    'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
-                    'source_type': 'HEURISTIC_ESTIMATION',
-                    'view_count': 0,
-                    'relevance_score': 0.90,
-                    'is_real_data': False,
-                },
-                {
-                    'title': f"{query}: धार्मिक मान्यताएं और आध्यात्मिक महत्व",
-                    'channel_title': "दिव्य अध्यात्म मंच (Simulated)",
-                    'published_at': None,
-                    'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
-                    'source_type': 'HEURISTIC_ESTIMATION',
-                    'view_count': 0,
-                    'relevance_score': 0.85,
-                    'is_real_data': False,
-                }
-            ]
-        else:
-            synthetic_seeds = [
-                {
-                    'title': f"{query}: Complete Overview & Key Insights",
-                    'channel_title': "Creator Education Studio (Simulated)",
-                    'published_at': None,
-                    'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
-                    'source_type': 'HEURISTIC_ESTIMATION',
-                    'view_count': 0, # Truthful: view count is unknown without API access
-                    'relevance_score': 0.85,
-                    'is_real_data': False,
-                },
-                {
-                    'title': f"{query} Masterclass & Practical Guide",
-                    'channel_title': "Community Open Source (Simulated)",
-                    'published_at': None,
-                    'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
-                    'source_type': 'HEURISTIC_ESTIMATION',
-                    'view_count': 0, # Truthful: view count is unknown without API access
-                    'relevance_score': 0.80,
-                    'is_real_data': False,
-                }
-            ]
+        # Offline / No YouTube API Key Mode:
+        # Query free public Wikipedia knowledge first rather than inventing synthetic channel titles.
+        logger.info("YOUTUBE_API_KEY unconfigured; querying public knowledge sources for query: %s", query)
+        from .knowledge_service import TopicKnowledgeService
+        ks = TopicKnowledgeService()
+        lang = 'hi' if ks.is_hindi_topic(query) else 'en'
+        knowledge = ks.gather_topic_research(query, language=lang)
+        wiki_sources = knowledge.get('sources', [])
+
+        if wiki_sources:
+            return {
+                'data_origin': 'WIKIPEDIA_PUBLIC_KNOWLEDGE' if knowledge.get('is_verified_research') else 'OFFLINE_UNVERIFIED',
+                'is_real_data': knowledge.get('is_verified_research', False),
+                'query': query,
+                'items': wiki_sources[:max_results],
+                'knowledge': knowledge,
+                'error': 'YOUTUBE_API_KEY_UNCONFIGURED',
+                'warning': 'YouTube Data API metrics unavailable; grounded with public Wikipedia/knowledge references.' if knowledge.get('is_verified_research') else 'Live APIs unavailable; using explicitly unverified offline reference notes.',
+            }
+
+        # Pure offline minimal unverified placeholder without domain hallucination
+        unverified_seed = [{
+            'title': f"{query}",
+            'channel_title': "Unverified Local Topic Query (Offline)",
+            'published_at': None,
+            'retrieval_date': knowledge.get('retrieval_date'),
+            'supporting_claims': [],
+            'url': f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}",
+            'source_type': 'OFFLINE_UNVERIFIED',
+            'view_count': 0,
+            'relevance_score': 0.5,
+            'is_real_data': False,
+            'is_verified_source': False,
+        }]
         return {
-            'data_origin': 'HEURISTIC_ESTIMATION',
+            'data_origin': 'OFFLINE_UNVERIFIED',
             'is_real_data': False,
             'query': query,
-            'items': synthetic_seeds,
+            'items': unverified_seed,
+            'knowledge': knowledge,
             'error': 'API_KEY_UNCONFIGURED',
-            'warning': 'YOUTUBE_API_KEY is not configured. Live YouTube search volume and views are UNAVAILABLE. Displayed sources are synthetic local seeds for workflow testing.',
+            'warning': 'YOUTUBE_API_KEY and live Wikipedia search unavailable. Topic claims are unverified.',
         }

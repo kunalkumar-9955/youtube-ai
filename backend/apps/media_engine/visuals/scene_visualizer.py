@@ -61,8 +61,9 @@ def generate_scene_card(
     label_font = get_font(20, bold=True)
     draw.text((pad + 30, card_y + 25), "DIRECTOR'S VISUAL CUE & B-ROLL INSTRUCTION:", font=label_font, fill=(160, 175, 200))
 
-    # Visual Cue Text
-    cue_font = get_font(title_font_size, bold=True)
+    # Visual Cue Text (auto-detect Devanagari for Nirmala UI rendering)
+    has_devanagari_cue = any('\u0900' <= c <= '\u097f' for c in (visual_cue or ''))
+    cue_font = get_font(title_font_size, bold=True, prefer_devanagari=has_devanagari_cue)
     max_w = width - (pad * 2) - 60
     cue_lines = wrap_text(visual_cue, cue_font, max_w, draw)[:5]
     
@@ -77,7 +78,8 @@ def generate_scene_card(
     draw.rectangle([(0, sub_y), (width, height)], fill=(0, 0, 0))
     draw.line([(0, sub_y), (width, sub_y)], fill=(255, 45, 85), width=3)
 
-    sub_font = get_font(sub_font_size, bold=False)
+    has_devanagari_sub = any('\u0900' <= c <= '\u097f' for c in (audio_narration or ''))
+    sub_font = get_font(sub_font_size, bold=False, prefer_devanagari=has_devanagari_sub)
     sub_lines = wrap_text(f'VOICEOVER: "{audio_narration}"', sub_font, width - (pad * 2), draw)[:2]
     
     line_y = sub_y + 18
