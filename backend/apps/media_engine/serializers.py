@@ -16,6 +16,7 @@ class MediaAssetSerializer(serializers.ModelSerializer):
             'file_size_bytes',
             'resolution',
             'mime_type',
+            'source_metadata',
             'created_at',
         ]
         read_only_fields = ['id', 'file_hash', 'file_size_bytes', 'created_at']
@@ -37,4 +38,18 @@ class RenderVideoRequestSerializer(serializers.Serializer):
     draft_id = serializers.UUIDField()
     async_execution = serializers.BooleanField(default=True)
     force_offline_audio = serializers.BooleanField(default=False)
+    force_offline_visuals = serializers.BooleanField(default=False)
+
+
+class PreviewVisualsRequestSerializer(serializers.Serializer):
+    draft_id = serializers.UUIDField()
+    force_offline_visuals = serializers.BooleanField(default=False)
+
+
+class SceneVisualActionRequestSerializer(serializers.Serializer):
+    draft_id = serializers.UUIDField()
+    action = serializers.ChoiceField(choices=['regenerate', 'replace', 'accept_all'])
+    scene_number = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    custom_query = serializers.CharField(max_length=255, required=False, allow_blank=True, allow_null=True)
+    force_offline_visuals = serializers.BooleanField(default=False)
 

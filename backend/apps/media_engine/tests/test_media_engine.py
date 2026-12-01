@@ -203,7 +203,7 @@ class TestMediaEngine:
         # Solid blank dark card must be rejected
         blank_path = str(tmp_path / "blank_dark.png")
         Image.new("RGB", (1080, 1920), (14, 16, 24)).save(blank_path)
-        with pytest.raises(ValueError, match="blank/solid"):
+        with pytest.raises(ValueError, match="blank/(solid|flat)"):
             validate_scene_visuals([{'image_path': blank_path, 'artwork_path': blank_path}])
 
         # Missing file must be rejected

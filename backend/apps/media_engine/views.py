@@ -1,6 +1,7 @@
 import os
 import uuid
 from django.conf import settings
+from django.http import FileResponse
 from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -12,10 +13,16 @@ from .serializers import (
     SynthesizeAudioRequestSerializer,
     GenerateThumbnailRequestSerializer,
     RenderVideoRequestSerializer,
+    PreviewVisualsRequestSerializer,
+    SceneVisualActionRequestSerializer,
 )
 from .audio.factory import get_audio_engine
 from .visuals.thumbnail_generator import generate_thumbnail
-from .video.ffmpeg_assembler import assemble_draft_video
+from .video.ffmpeg_assembler import (
+    assemble_draft_video,
+    preview_draft_visuals,
+    update_draft_scene_visual,
+)
 import imageio_ffmpeg
 
 class MediaEngineStatusView(APIView):
@@ -168,10 +175,84 @@ class RenderVideoView(APIView):
             }, status=status.HTTP_202_ACCEPTED)
 
         # Synchronous execution
-        res = assemble_draft_video(draft_id=draft_id, force_offline_audio=force_offline)
+        force_offline_visuals = data.get('force_offline_visuals', False)
+        res = assemble_draft_video(
+            draft_id=draft_id,
+            force_offline_audio=force_offline,
+            force_offline_visuals=force_offline_visuals,
+        )
         return Response({
             'status': 'completed',
             'message': 'Video cut rendered and cryptographically bound to draft.',
             'result': res
         }, status=status.HTTP_200_OK)
+
+
+class PreviewDraftVisualsView(APIView):
+    """
+    Runs universal visual intelligence across all scenes of a draft, builds a contact sheet,
+    and returns a structured visual quality report BEFORE final MP4 rendering.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        serializer = PreviewVisualsRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            res = preview_draft_visuals(
+                draft_id=str(data['draft_id']),
+                force_offline_visuals=data.get('force_offline_visuals', False),
+            )
+            return Response(res, status=status.HTTP_200_OK)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class SceneVisualActionView(APIView):
+    """
+    Regenerates or replaces an individual scene image (by alternate candidate or custom query),
+    or marks all selected scene visuals as accepted prior to video rendering.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        serializer = SceneVisualActionRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            res = update_draft_scene_visual(
+                draft_id=str(data['draft_id']),
+                action=data['action'],
+                scene_number=data.get('scene_number'),
+                custom_query=data.get('custom_query'),
+                force_offline_visuals=data.get('force_offline_visuals', False),
+            )
+            return Response(res, status=status.HTTP_200_OK)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class MediaPreviewFileView(APIView):
+    """
+    Safely serves generated local preview images (contact sheets, scene frames) restricted strictly
+    inside the workspace media directory (prevents path traversal).
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request, *args, **kwargs):
+        raw_path = request.query_params.get('path', '').strip()
+        if not raw_path:
+            return Response({'error': 'Missing file path.'}, status=status.HTTP_400_BAD_REQUEST)
+        media_root = os.path.abspath(os.path.join(settings.BASE_DIR, '..', 'media'))
+        resolved = os.path.abspath(raw_path)
+        try:
+            in_root = os.path.commonpath([media_root, resolved]) == media_root
+        except ValueError:
+            in_root = False
+        if not in_root:
+            return Response({'error': 'Access denied outside media directory.'}, status=status.HTTP_403_FORBIDDEN)
+        if not os.path.isfile(resolved):
+            return Response({'error': 'File not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return FileResponse(open(resolved, 'rb'), content_type='image/png' if resolved.lower().endswith('.png') else 'image/jpeg')
 

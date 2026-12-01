@@ -5,6 +5,9 @@ from .views import (
     SynthesizeAudioView,
     GenerateThumbnailView,
     RenderVideoView,
+    PreviewDraftVisualsView,
+    SceneVisualActionView,
+    MediaPreviewFileView,
 )
 
 urlpatterns = [
@@ -13,5 +16,8 @@ urlpatterns = [
     path('audio/synthesize/', SynthesizeAudioView.as_view(), name='media_audio_synthesize'),
     path('thumbnails/generate/', GenerateThumbnailView.as_view(), name='media_thumbnail_generate'),
     path('videos/render/', RenderVideoView.as_view(), name='media_video_render'),
+    path('visuals/preview/', PreviewDraftVisualsView.as_view(), name='media_visuals_preview'),
+    path('visuals/scene-action/', SceneVisualActionView.as_view(), name='media_visuals_scene_action'),
+    path('files/', MediaPreviewFileView.as_view(), name='media_preview_file'),
 ]
 

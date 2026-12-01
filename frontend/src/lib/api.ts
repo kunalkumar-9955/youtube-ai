@@ -378,6 +378,7 @@ export async function renderDraftVideo(params: {
   draft_id: string;
   async_execution?: boolean;
   force_offline_audio?: boolean;
+  force_offline_visuals?: boolean;
 }): Promise<{
   status: string;
   message: string;
@@ -388,11 +389,50 @@ export async function renderDraftVideo(params: {
   const res = await fetchWithTimeout(`${API_BASE}/media/videos/render/`, {
     method: 'POST',
     body: JSON.stringify(params),
-  }, 45000);
+  }, 60000);
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || err.error || 'Video rendering failed');
+  }
+  return await res.json();
+}
+
+export function getMediaPreviewUrl(filePath: string): string {
+  return `${API_BASE}/media/files/?path=${encodeURIComponent(filePath)}`;
+}
+
+export async function previewDraftVisuals(params: {
+  draft_id: string;
+  force_offline_visuals?: boolean;
+}): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/media/visuals/preview/`, {
+    method: 'POST',
+    body: JSON.stringify(params),
+  }, 60000);
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || err.error || 'Visual preview generation failed');
+  }
+  return await res.json();
+}
+
+export async function updateSceneVisualAction(params: {
+  draft_id: string;
+  action: 'regenerate' | 'replace' | 'accept_all';
+  scene_number?: number;
+  custom_query?: string;
+  force_offline_visuals?: boolean;
+}): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/media/visuals/scene-action/`, {
+    method: 'POST',
+    body: JSON.stringify(params),
+  }, 45000);
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || err.error || 'Scene visual update failed');
   }
   return await res.json();
 }

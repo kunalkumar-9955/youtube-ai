@@ -24,7 +24,10 @@ import {
   generateThumbnail, 
   renderDraftVideo, 
   getVideoDrafts,
-  reviewVideoDraft
+  reviewVideoDraft,
+  previewDraftVisuals,
+  updateSceneVisualAction,
+  getMediaPreviewUrl
 } from '@/lib/api';
 import { MediaEngineStatus, VideoDraft } from '@/lib/types';
 
@@ -55,6 +58,11 @@ export default function ProductionPage() {
   const [renderingVideo, setRenderingVideo] = useState(false);
   const [renderMessage, setRenderMessage] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
+  const [visualPreview, setVisualPreview] = useState<any>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [sceneActionLoading, setSceneActionLoading] = useState<number | null>(null);
+  const [replaceQueries, setReplaceQueries] = useState<Record<number, string>>({});
+  const [visualsAccepted, setVisualsAccepted] = useState(false);
 
   const fetchData = async () => {
     try {
@@ -148,6 +156,46 @@ export default function ProductionPage() {
       alert(`Approval error: ${err.message}`);
     } finally {
       setApproving(false);
+    }
+  };
+
+  const handlePreviewVisuals = async () => {
+    if (!selectedDraftId) return;
+    try {
+      setPreviewLoading(true);
+      setVisualsAccepted(false);
+      const res = await previewDraftVisuals({ draft_id: selectedDraftId });
+      setVisualPreview(res);
+    } catch (err: any) {
+      setRenderMessage(`Visual preview error: ${err.message}`);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleSceneVisualAction = async (
+    action: 'regenerate' | 'replace' | 'accept_all',
+    sceneNumber?: number
+  ) => {
+    if (!selectedDraftId) return;
+    try {
+      setSceneActionLoading(sceneNumber ?? 0);
+      const res = await updateSceneVisualAction({
+        draft_id: selectedDraftId,
+        action,
+        scene_number: sceneNumber,
+        custom_query: sceneNumber ? replaceQueries[sceneNumber] : undefined,
+      });
+      setVisualPreview((prev: any) => ({ ...(prev || {}), ...res }));
+      if (action === 'accept_all') {
+        setVisualsAccepted(true);
+      } else {
+        setVisualsAccepted(false);
+      }
+    } catch (err: any) {
+      setRenderMessage(`Scene visual update failed: ${err.message}`);
+    } finally {
+      setSceneActionLoading(null);
     }
   };
 
@@ -372,6 +420,118 @@ export default function ProductionPage() {
                       {selectedDraft.video_file_hash || 'Pending synthesis'}
                     </div>
                   </div>
+                </div>
+
+                {/* Visual Intelligence & Contact Sheet Preview */}
+                <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                        Universal Visual Intelligence & Contact Sheet Preview
+                      </h4>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Automatically selects & ranks free licensed images across scenes. Preview, swap individual scenes, or render directly.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handlePreviewVisuals}
+                        disabled={previewLoading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition disabled:opacity-50"
+                      >
+                        {previewLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5 text-cyan-400" />}
+                        {previewLoading ? 'Selecting Visuals...' : 'Preview Visuals & Contact Sheet'}
+                      </button>
+                      {visualPreview && (
+                        <button
+                          type="button"
+                          onClick={() => handleSceneVisualAction('accept_all')}
+                          disabled={sceneActionLoading === 0}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 text-xs font-medium border border-emerald-500/40 transition disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {visualsAccepted ? 'All Visuals Accepted' : 'Accept All Visuals'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {visualPreview && (
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                        <span className="px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
+                          Category: {visualPreview.category}
+                        </span>
+                        {visualPreview.visual_quality_report && (
+                          <span className={`px-2 py-0.5 rounded border ${
+                            visualPreview.visual_quality_report.overall_passed
+                              ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                              : 'bg-red-500/10 text-red-300 border-red-500/30'
+                          }`}>
+                            Visual Quality: {visualPreview.visual_quality_report.average_score}/100 ({visualPreview.visual_quality_report.overall_passed ? 'PASSED' : 'FAILED'})
+                          </span>
+                        )}
+                      </div>
+
+                      {visualPreview.contact_sheet_path && (
+                        <div className="rounded-lg border border-slate-800 overflow-hidden bg-slate-950 p-2">
+                          <img
+                            src={`${getMediaPreviewUrl(visualPreview.contact_sheet_path)}&t=${Date.now()}`}
+                            alt="Scene Visual Contact Sheet"
+                            className="w-full h-auto rounded object-contain max-h-[520px]"
+                          />
+                        </div>
+                      )}
+
+                      {Array.isArray(visualPreview.visual_assets) && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {visualPreview.visual_assets.map((va: any) => (
+                            <div key={va.scene_number} className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-white">Scene {va.scene_number}</span>
+                                <span className="font-mono text-[11px] text-emerald-400">
+                                  Score: {va.selection_score ?? '—'}/100 • {va.license || 'Verified'}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-400 truncate" title={va.visual_search_query || va.query}>
+                                Query: <span className="text-slate-300">{va.visual_search_query || va.query || '—'}</span>
+                              </p>
+                              <p className="text-[11px] text-slate-400 truncate" title={va.source_url}>
+                                Source: <span className="text-cyan-400">{va.asset_mode}</span> {va.artist ? `(${va.artist})` : ''}
+                              </p>
+                              <div className="flex items-center gap-2 pt-1">
+                                <input
+                                  type="text"
+                                  value={replaceQueries[va.scene_number] || ''}
+                                  onChange={(e) => setReplaceQueries((prev) => ({ ...prev, [va.scene_number]: e.target.value }))}
+                                  placeholder="Custom search query..."
+                                  className="flex-1 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleSceneVisualAction('replace', va.scene_number)}
+                                  disabled={sceneActionLoading === va.scene_number || !replaceQueries[va.scene_number]?.trim()}
+                                  className="px-2.5 py-1 rounded bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] disabled:opacity-40"
+                                >
+                                  Replace
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSceneVisualAction('regenerate', va.scene_number)}
+                                  disabled={sceneActionLoading === va.scene_number}
+                                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] disabled:opacity-40"
+                                >
+                                  {sceneActionLoading === va.scene_number ? '...' : 'Regenerate'}
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Actions */}
