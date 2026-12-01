@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Clapperboard, 
   Volume2, 
@@ -60,9 +60,16 @@ export default function ProductionPage() {
   const [approving, setApproving] = useState(false);
   const [visualPreview, setVisualPreview] = useState<any>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewElapsedSec, setPreviewElapsedSec] = useState(0);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewTimestamp, setPreviewTimestamp] = useState<number>(0);
   const [sceneActionLoading, setSceneActionLoading] = useState<number | null>(null);
   const [replaceQueries, setReplaceQueries] = useState<Record<number, string>>({});
   const [visualsAccepted, setVisualsAccepted] = useState(false);
+
+  const previewInFlightRef = useRef<boolean>(false);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef<boolean>(true);
 
   const fetchData = async () => {
     try {
@@ -88,8 +95,24 @@ export default function ProductionPage() {
   };
 
   useEffect(() => {
+    isMountedRef.current = true;
     fetchData();
+    return () => {
+      isMountedRef.current = false;
+      previewAbortRef.current?.abort('Component unmounted before preview completed.');
+    };
   }, []);
+
+  useEffect(() => {
+    if (!previewLoading) {
+      setPreviewElapsedSec(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setPreviewElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [previewLoading]);
 
   const handleSynthesizeAudio = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -160,16 +183,39 @@ export default function ProductionPage() {
   };
 
   const handlePreviewVisuals = async () => {
-    if (!selectedDraftId) return;
+    if (!selectedDraftId || previewInFlightRef.current) return;
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+    previewInFlightRef.current = true;
+
     try {
       setPreviewLoading(true);
+      setPreviewError(null);
+      setRenderMessage(null);
       setVisualsAccepted(false);
-      const res = await previewDraftVisuals({ draft_id: selectedDraftId });
+      const res = await previewDraftVisuals({ draft_id: selectedDraftId }, controller.signal);
+      if (!isMountedRef.current) return;
       setVisualPreview(res);
+      setPreviewTimestamp(Date.now());
     } catch (err: any) {
-      setRenderMessage(`Visual preview error: ${err.message}`);
+      if (!isMountedRef.current) return;
+      const msg = err?.message || 'Visual preview generation failed.';
+      setPreviewError(msg);
+      setRenderMessage(`Visual preview error: ${msg}`);
     } finally {
-      setPreviewLoading(false);
+      previewInFlightRef.current = false;
+      if (previewAbortRef.current === controller) {
+        previewAbortRef.current = null;
+      }
+      if (isMountedRef.current) {
+        setPreviewLoading(false);
+      }
+    }
+  };
+
+  const handleCancelPreview = () => {
+    if (previewAbortRef.current) {
+      previewAbortRef.current.abort('Visual preview cancelled by user.');
     }
   };
 
@@ -177,25 +223,33 @@ export default function ProductionPage() {
     action: 'regenerate' | 'replace' | 'accept_all',
     sceneNumber?: number
   ) => {
-    if (!selectedDraftId) return;
+    if (!selectedDraftId || sceneActionLoading !== null || previewInFlightRef.current) return;
     try {
       setSceneActionLoading(sceneNumber ?? 0);
+      setPreviewError(null);
       const res = await updateSceneVisualAction({
         draft_id: selectedDraftId,
         action,
         scene_number: sceneNumber,
         custom_query: sceneNumber ? replaceQueries[sceneNumber] : undefined,
       });
+      if (!isMountedRef.current) return;
       setVisualPreview((prev: any) => ({ ...(prev || {}), ...res }));
+      setPreviewTimestamp(Date.now());
       if (action === 'accept_all') {
         setVisualsAccepted(true);
       } else {
         setVisualsAccepted(false);
       }
     } catch (err: any) {
-      setRenderMessage(`Scene visual update failed: ${err.message}`);
+      if (!isMountedRef.current) return;
+      const msg = err?.message || 'Scene visual update failed.';
+      setPreviewError(msg);
+      setRenderMessage(`Scene visual update failed: ${msg}`);
     } finally {
-      setSceneActionLoading(null);
+      if (isMountedRef.current) {
+        setSceneActionLoading(null);
+      }
     }
   };
 
@@ -339,7 +393,13 @@ export default function ProductionPage() {
                 <span className="text-xs text-slate-400 font-mono">Select Draft:</span>
                 <select
                   value={selectedDraftId}
-                  onChange={(e) => setSelectedDraftId(e.target.value)}
+                  onChange={(e) => {
+                    previewAbortRef.current?.abort('Selected draft changed.');
+                    setSelectedDraftId(e.target.value);
+                    setVisualPreview(null);
+                    setPreviewError(null);
+                    setVisualsAccepted(false);
+                  }}
                   className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-red-500 max-w-md"
                 >
                   {drafts.map((d) => (
@@ -458,6 +518,33 @@ export default function ProductionPage() {
                     </div>
                   </div>
 
+                  {previewLoading && (
+                    <div className="p-3.5 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <RefreshCw className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
+                        <span>
+                          Selecting and scoring permissive scene visuals, verifying pixel quality, and composing contact sheet... ({previewElapsedSec}s elapsed)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCancelPreview}
+                        className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] shrink-0"
+                      >
+                        Cancel Preview
+                      </button>
+                    </div>
+                  )}
+
+                  {previewError && (
+                    <div className="p-3.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-200 text-xs flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Visual Preview Failed:</strong> {previewError}
+                      </span>
+                    </div>
+                  )}
+
                   {visualPreview && (
                     <div className="space-y-4">
                       <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
@@ -478,7 +565,7 @@ export default function ProductionPage() {
                       {visualPreview.contact_sheet_path && (
                         <div className="rounded-lg border border-slate-800 overflow-hidden bg-slate-950 p-2">
                           <img
-                            src={`${getMediaPreviewUrl(visualPreview.contact_sheet_path)}&t=${Date.now()}`}
+                            src={`${getMediaPreviewUrl(visualPreview.contact_sheet_path)}&t=${previewTimestamp}`}
                             alt="Scene Visual Contact Sheet"
                             className="w-full h-auto rounded object-contain max-h-[520px]"
                           />

@@ -216,7 +216,11 @@ def search_nasa_images(
     return candidates
 
 
-def _download_or_load_candidate(cand: Dict[str, Any], cache_dir: str) -> Optional[Dict[str, Any]]:
+def _download_or_load_candidate(
+    cand: Dict[str, Any],
+    cache_dir: str,
+    http_client: Optional[httpx.Client] = None,
+) -> Optional[Dict[str, Any]]:
     """Downloads or retrieves cached candidate image and validates decoded pixel quality."""
     dl_url = cand['download_url']
     url_hash = hashlib.sha256(cand['source_url'].encode('utf-8')).hexdigest()[:24]
@@ -234,8 +238,11 @@ def _download_or_load_candidate(cand: Dict[str, Any], cache_dir: str) -> Optiona
             pass
 
     try:
-        with httpx.Client(timeout=18.0, headers={'User-Agent': WIKIMEDIA_USER_AGENT}, follow_redirects=True) as dl_client:
-            img_resp = dl_client.get(dl_url)
+        if http_client is not None:
+            img_resp = http_client.get(dl_url)
+        else:
+            with httpx.Client(timeout=18.0, headers={'User-Agent': WIKIMEDIA_USER_AGENT}, follow_redirects=True) as dl_client:
+                img_resp = dl_client.get(dl_url)
         if img_resp.status_code != 200 or len(img_resp.content) < 5000:
             return None
         with open(cached_path, 'wb') as out_f:
@@ -324,48 +331,51 @@ def resolve_scene_visual_asset(
             ))
             raw_candidates.sort(key=lambda c: c.get('pre_score', 0.0), reverse=True)
 
-            # Evaluate actual decoded pixels of top-ranked candidates (up to 4) & select highest valid score
+            # Evaluate actual decoded pixels of top-ranked candidates & select highest valid score
             evaluated: List[Dict[str, Any]] = []
             best_choice: Optional[Dict[str, Any]] = None
             best_score = -1.0
 
-            for cand in raw_candidates[:5]:
-                dl = _download_or_load_candidate(cand, cache_dir)
-                if not dl:
-                    continue
-                metrics = dl['metrics']
-                ahash = metrics['ahash']
-                # Reject perceptual duplicate if very close to an already selected image in same video
-                if used_hashes and any(hamming_distance_hex(ahash, uh) <= 6 for uh in used_hashes):
-                    evaluated.append({
+            with httpx.Client(timeout=18.0, headers={'User-Agent': WIKIMEDIA_USER_AGENT}, follow_redirects=True) as dl_client:
+                for idx_c, cand in enumerate(raw_candidates[:5]):
+                    if best_choice and idx_c >= 2 and best_score >= 92.0:
+                        break
+                    dl = _download_or_load_candidate(cand, cache_dir, http_client=dl_client)
+                    if not dl:
+                        continue
+                    metrics = dl['metrics']
+                    ahash = metrics['ahash']
+                    # Reject perceptual duplicate if very close to an already selected image in same video
+                    if used_hashes and any(hamming_distance_hex(ahash, uh) <= 6 for uh in used_hashes):
+                        evaluated.append({
+                            'commons_title': cand.get('commons_title'),
+                            'source_url': cand['source_url'],
+                            'score': 0.0,
+                            'rejected': 'PERCEPTUAL_DUPLICATE',
+                        })
+                        continue
+
+                    scored = score_visual_candidate(cand, intent, metrics=metrics, format_type=format_type)
+                    eval_entry = {
                         'commons_title': cand.get('commons_title'),
                         'source_url': cand['source_url'],
-                        'score': 0.0,
-                        'rejected': 'PERCEPTUAL_DUPLICATE',
-                    })
-                    continue
-
-                scored = score_visual_candidate(cand, intent, metrics=metrics, format_type=format_type)
-                eval_entry = {
-                    'commons_title': cand.get('commons_title'),
-                    'source_url': cand['source_url'],
-                    'license': cand.get('license'),
-                    'score': scored['total_score'],
-                    'rejected': scored.get('rejected_reason'),
-                    'breakdown': scored.get('breakdown'),
-                }
-                evaluated.append(eval_entry)
-                if not scored.get('rejected_reason') and scored['total_score'] > best_score:
-                    best_score = scored['total_score']
-                    best_choice = {
-                        **dl,
-                        'category': intent['category'],
-                        'selection_score': scored['total_score'],
-                        'score_breakdown': scored['breakdown'],
-                        'visual_search_query': cand.get('query', queries[0]),
-                        'candidates_evaluated_count': len(raw_candidates),
-                        'top_candidates_evaluated': evaluated,
+                        'license': cand.get('license'),
+                        'score': scored['total_score'],
+                        'rejected': scored.get('rejected_reason'),
+                        'breakdown': scored.get('breakdown'),
                     }
+                    evaluated.append(eval_entry)
+                    if not scored.get('rejected_reason') and scored['total_score'] > best_score:
+                        best_score = scored['total_score']
+                        best_choice = {
+                            **dl,
+                            'category': intent['category'],
+                            'selection_score': scored['total_score'],
+                            'score_breakdown': scored['breakdown'],
+                            'visual_search_query': cand.get('query', queries[0]),
+                            'candidates_evaluated_count': len(raw_candidates),
+                            'top_candidates_evaluated': evaluated,
+                        }
 
             if best_choice:
                 if used_urls is not None:

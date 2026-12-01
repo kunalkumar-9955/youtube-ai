@@ -14,7 +14,27 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api/v
 
 async function fetchWithTimeout(url: string, options: RequestInit = {}, timeout = 6000): Promise<Response> {
   const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeout);
+  let timedOut = false;
+  const externalSignal = options.signal;
+
+  const onExternalAbort = () => {
+    const extReason = (externalSignal as any)?.reason;
+    controller.abort(extReason || 'Request cancelled by caller.');
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const id = setTimeout(() => {
+    timedOut = true;
+    const secs = Math.round(timeout / 1000);
+    controller.abort(new DOMException(`Request timed out after ${secs}s while awaiting server response.`, 'TimeoutError'));
+  }, timeout);
+
   try {
     const token = typeof window !== 'undefined' ? localStorage.getItem('tubepilot_access_token') : null;
     const headers = new Headers(options.headers);
@@ -29,11 +49,29 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeout 
       signal: controller.signal,
       headers,
     });
-    clearTimeout(id);
     return res;
-  } catch (err) {
-    clearTimeout(id);
+  } catch (err: any) {
+    if (timedOut || err?.name === 'TimeoutError') {
+      const secs = Math.round(timeout / 1000);
+      throw new Error(`Request timed out after ${secs}s. Long-running asset retrieval/rendering exceeded wait window.`);
+    }
+    if (err?.name === 'AbortError' || controller.signal.aborted) {
+      const reason = (controller.signal as any).reason;
+      const reasonText = typeof reason === 'string'
+        ? reason
+        : reason instanceof Error
+          ? reason.message
+          : (err?.message && !String(err.message).includes('without reason'))
+            ? err.message
+            : 'Request was aborted before completion.';
+      throw new Error(reasonText);
+    }
     throw err;
+  } finally {
+    clearTimeout(id);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -379,7 +417,7 @@ export async function renderDraftVideo(params: {
   async_execution?: boolean;
   force_offline_audio?: boolean;
   force_offline_visuals?: boolean;
-}): Promise<{
+}, signal?: AbortSignal): Promise<{
   status: string;
   message: string;
   task_id?: string;
@@ -389,7 +427,8 @@ export async function renderDraftVideo(params: {
   const res = await fetchWithTimeout(`${API_BASE}/media/videos/render/`, {
     method: 'POST',
     body: JSON.stringify(params),
-  }, 60000);
+    signal,
+  }, 300000);
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -405,11 +444,12 @@ export function getMediaPreviewUrl(filePath: string): string {
 export async function previewDraftVisuals(params: {
   draft_id: string;
   force_offline_visuals?: boolean;
-}): Promise<any> {
+}, signal?: AbortSignal): Promise<any> {
   const res = await fetchWithTimeout(`${API_BASE}/media/visuals/preview/`, {
     method: 'POST',
     body: JSON.stringify(params),
-  }, 60000);
+    signal,
+  }, 300000);
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -424,11 +464,12 @@ export async function updateSceneVisualAction(params: {
   scene_number?: number;
   custom_query?: string;
   force_offline_visuals?: boolean;
-}): Promise<any> {
+}, signal?: AbortSignal): Promise<any> {
   const res = await fetchWithTimeout(`${API_BASE}/media/visuals/scene-action/`, {
     method: 'POST',
     body: JSON.stringify(params),
-  }, 45000);
+    signal,
+  }, 120000);
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));

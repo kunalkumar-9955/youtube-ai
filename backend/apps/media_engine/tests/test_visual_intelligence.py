@@ -270,6 +270,13 @@ class TestVisualPreviewAndSceneReplaceWorkflow:
         )
 
     def test_preview_replace_and_accept_api_preserves_pending_approval_and_blocks_traversal(self, tmp_path):
+        # Preserve script narration, word_count, existing video fields, and PENDING_APPROVAL safety
+        orig_full_text = self.sv.full_script_text
+        orig_word_count = self.sv.word_count
+        self.draft.video_file_path = r'E:\Youtube AI\media\existing_cut.mp4'
+        self.draft.video_file_hash = 'abc123existinghash'
+        self.draft.save(update_fields=['video_file_path', 'video_file_hash'])
+
         preview_res = self.client.post(
             reverse('media_visuals_preview'),
             {'draft_id': str(self.draft.id), 'force_offline_visuals': True},
@@ -281,6 +288,15 @@ class TestVisualPreviewAndSceneReplaceWorkflow:
         assert pdata['category'] == 'SCIENCE_SPACE'
         assert pdata['visual_quality_report']['overall_passed'] is True
         assert os.path.exists(pdata['contact_sheet_path'])
+
+        self.draft.refresh_from_db()
+        self.sv.refresh_from_db()
+        assert self.draft.status == 'PENDING_APPROVAL'
+        assert self.draft.approved_by is None
+        assert self.draft.video_file_path == r'E:\Youtube AI\media\existing_cut.mp4'
+        assert self.draft.video_file_hash == 'abc123existinghash'
+        assert self.sv.full_script_text == orig_full_text
+        assert self.sv.word_count == orig_word_count
 
         # Replace scene 2 with custom query & verify approval was never silently granted
         rep_res = self.client.post(
@@ -308,6 +324,11 @@ class TestVisualPreviewAndSceneReplaceWorkflow:
         )
         assert acc_res.status_code == status.HTTP_200_OK
         assert acc_res.json()['accepted'] is True
+
+        # Valid contact sheet file serving must return 200 image/png
+        good_file = self.client.get(reverse('media_preview_file'), {'path': pdata['contact_sheet_path']})
+        assert good_file.status_code == status.HTTP_200_OK
+        assert good_file['Content-Type'] == 'image/png'
 
         # Security: /api/v1/media/files/ must block path traversal outside media/
         bad_file = self.client.get(reverse('media_preview_file'), {'path': r'E:\Youtube AI\backend\.env'})

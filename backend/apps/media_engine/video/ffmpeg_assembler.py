@@ -26,6 +26,21 @@ def calculate_file_sha256(file_path: str) -> str:
     return hasher.hexdigest()
 
 
+def _get_draft_media_dir(draft_id: str, *subdirs: str) -> str:
+    """Resolves canonical workspace media/videos/<draft_id>/ directory consistent with MediaPreviewFileView."""
+    try:
+        from django.conf import settings
+        if settings.configured:
+            base = os.path.abspath(os.path.join(settings.BASE_DIR, '..', 'media', 'videos', str(draft_id), *subdirs))
+            os.makedirs(base, exist_ok=True)
+            return base
+    except Exception:
+        pass
+    base = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', 'media', 'videos', str(draft_id), *subdirs))
+    os.makedirs(base, exist_ok=True)
+    return base
+
+
 def assemble_single_scene_clip(
     image_path: str,
     audio_path: str,
@@ -244,7 +259,7 @@ def assemble_draft_video(
     if script_ver and script_ver.quality_status in ('QUALITY_FAILED', 'NEEDS_REVISION'):
         raise ValueError(f"Video rendering blocked: ScriptVersion quality status is '{script_ver.quality_status}'.")
 
-    output_dir = output_dir or os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'media', 'videos', str(draft.id)))
+    output_dir = output_dir or _get_draft_media_dir(str(draft.id))
     os.makedirs(output_dir, exist_ok=True)
 
     scenes_data = script_ver.scene_breakdown if script_ver and script_ver.scene_breakdown else [
@@ -433,7 +448,7 @@ def preview_draft_visuals(
     ]
     format_type = script_ver.format if script_ver else 'LONG_FORM'
     width, height = (1080, 1920) if format_type.upper() == 'SHORTS' else (1280, 720)
-    output_dir = output_dir or os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'media', 'videos', str(draft.id), 'preview'))
+    output_dir = output_dir or _get_draft_media_dir(str(draft.id), 'preview')
     os.makedirs(output_dir, exist_ok=True)
 
     detected_category = classify_content_category(draft.title, draft.script)
@@ -541,7 +556,7 @@ def update_draft_scene_visual(
 
     scenes_data = list(script_ver.scene_breakdown)
     format_type = script_ver.format or 'LONG_FORM'
-    output_dir = output_dir or os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'media', 'videos', str(draft.id), 'preview'))
+    output_dir = output_dir or _get_draft_media_dir(str(draft.id), 'preview')
     os.makedirs(output_dir, exist_ok=True)
     detected_category = classify_content_category(draft.title, draft.script)
 

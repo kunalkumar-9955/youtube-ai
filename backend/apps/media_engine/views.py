@@ -244,12 +244,19 @@ class MediaPreviewFileView(APIView):
         raw_path = request.query_params.get('path', '').strip()
         if not raw_path:
             return Response({'error': 'Missing file path.'}, status=status.HTTP_400_BAD_REQUEST)
-        media_root = os.path.abspath(os.path.join(settings.BASE_DIR, '..', 'media'))
+        allowed_roots = [
+            os.path.abspath(os.path.join(settings.BASE_DIR, '..', 'media')),
+            os.path.abspath(os.path.join(settings.BASE_DIR, 'media')),
+        ]
         resolved = os.path.abspath(raw_path)
-        try:
-            in_root = os.path.commonpath([media_root, resolved]) == media_root
-        except ValueError:
-            in_root = False
+        in_root = False
+        for root in allowed_roots:
+            try:
+                if os.path.commonpath([root, resolved]) == root:
+                    in_root = True
+                    break
+            except ValueError:
+                continue
         if not in_root:
             return Response({'error': 'Access denied outside media directory.'}, status=status.HTTP_403_FORBIDDEN)
         if not os.path.isfile(resolved):
