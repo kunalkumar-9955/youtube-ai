@@ -111,10 +111,28 @@ class TopicKnowledgeService:
             return 'TRADITIONAL_BELIEF'
         return 'TRADITIONAL_BELIEF' if is_mythology else 'FACTUAL_VERIFIED'
 
+    def _extract_core_search_terms(self, topic: str, lang: str = 'en') -> List[str]:
+        """Builds clean encyclopedic search queries from arbitrary user topics."""
+        if lang == 'hi':
+            # Prefer specific entities rather than full listicle sentences that match random districts
+            known_entities = []
+            for kw in ['भगवान शिव', 'शिव', 'महादेव', 'श्री कृष्ण', 'रामायण', 'महाभारत', 'हनुमान', 'गणेश', 'योग', 'आयुर्वेद', 'भारत']:
+                if kw in topic and kw not in known_entities:
+                    known_entities.append(kw)
+            if known_entities:
+                return known_entities[:2]
+            stop = {'से', 'जुड़ी', 'जुड़े', 'और', 'उनके', 'का', 'के', 'की', 'में', 'पर', 'को', 'एक', 'है', 'हैं', 'अर्थ', 'रहस्यमयी', 'पौराणिक', 'मान्यताएँ', 'मान्यताएं', 'बातें', 'तथ्य'}
+            tokens = [w.strip('?,.!-:;') for w in topic.split() if len(w.strip('?,.!-:;')) > 1 and w not in stop and not w.isdigit()]
+            return [" ".join(tokens[:3])] if tokens else [topic]
+
+        clean_q = re.sub(r'\b(top|best|secret|secrets|facts|reasons|ways|explained|how|to|why|works|in)\b', ' ', topic, flags=re.IGNORECASE)
+        clean_q = re.sub(r'\s+', ' ', clean_q).strip() or topic
+        return [clean_q]
+
     def _query_wikipedia(self, query: str, lang: str = 'en', limit: int = 3) -> List[Dict[str, Any]]:
         """
         Queries public MediaWiki search + summary API for genuine encyclopedic sources.
-        Returns empty list gracefully if offline or rate-limited.
+        Filters out unrelated geographical stub pages when topic is non-geographical.
         """
         wiki_lang = 'hi' if lang == 'hi' else 'en'
         api_url = f"https://{wiki_lang}.wikipedia.org/w/api.php"
@@ -122,58 +140,69 @@ class TopicKnowledgeService:
         retrieved_at = datetime.now(timezone.utc).isoformat()
         results: List[Dict[str, Any]] = []
 
-        # Strip numbers/filler words to build clean Wikipedia search query
-        clean_q = re.sub(r'\b(top|best|secret|secrets|रहस्यमयी|रहस्य|से जुड़ी|और उनके अर्थ)\b', ' ', query, flags=re.IGNORECASE)
-        clean_q = re.sub(r'\s+', ' ', clean_q).strip() or query
+        search_queries = self._extract_core_search_terms(query, lang=wiki_lang)
+        seen_titles = set()
+        non_geo_topic = not any(g in query.lower() for g in ['जिला', 'शहर', 'नगर', 'district', 'city', 'state', 'village', 'गाँव'])
 
         try:
             with httpx.Client(timeout=5.0, headers=headers, follow_redirects=True) as client:
-                search_res = client.get(api_url, params={
-                    'action': 'query',
-                    'list': 'search',
-                    'srsearch': clean_q,
-                    'srlimit': limit,
-                    'format': 'json',
-                    'utf8': 1
-                })
-                if search_res.status_code != 200 or not search_res.text.strip():
-                    return []
-                search_items = search_res.json().get('query', {}).get('search', [])
-                for item in search_items[:limit]:
-                    title = item.get('title', '').strip()
-                    if not title:
-                        continue
-                    safe_title = title.replace(' ', '_')
-                    sum_url = f"https://{wiki_lang}.wikipedia.org/api/rest_v1/page/summary/{safe_title}"
-                    extract_text = ''
-                    page_url = f"https://{wiki_lang}.wikipedia.org/wiki/{safe_title}"
-                    try:
-                        s_res = client.get(sum_url)
-                        if s_res.status_code == 200 and s_res.text.strip():
-                            s_json = s_res.json()
-                            extract_text = (s_json.get('extract') or '').strip()
-                            page_url = s_json.get('content_urls', {}).get('desktop', {}).get('page', page_url)
-                    except Exception:
-                        pass
-
-                    if not extract_text:
-                        snippet = re.sub(r'<[^>]+>', '', item.get('snippet', '')).strip()
-                        extract_text = snippet
-
-                    claims = [s.strip() for s in re.split(r'[।\n.]+', extract_text) if len(s.strip()) > 20][:3]
-                    results.append({
-                        'title': title,
-                        'channel_title': f"Wikipedia ({wiki_lang.upper()})",
-                        'url': page_url,
-                        'source_type': 'WIKIPEDIA_API',
-                        'retrieval_date': retrieved_at,
-                        'supporting_claims': claims,
-                        'extract': extract_text[:800],
-                        'view_count': 0,
-                        'relevance_score': 0.92,
-                        'is_real_data': True,
-                        'is_verified_source': bool(extract_text),
+                for sq in search_queries:
+                    if len(results) >= limit:
+                        break
+                    search_res = client.get(api_url, params={
+                        'action': 'query',
+                        'list': 'search',
+                        'srsearch': sq,
+                        'srlimit': limit + 3,
+                        'format': 'json',
+                        'utf8': 1
                     })
+                    if search_res.status_code != 200 or not search_res.text.strip():
+                        continue
+                    search_items = search_res.json().get('query', {}).get('search', [])
+                    for item in search_items:
+                        if len(results) >= limit:
+                            break
+                        title = item.get('title', '').strip()
+                        if not title or title in seen_titles:
+                            continue
+                        if non_geo_topic and any(geo in title.lower() for geo in ['जिला', 'ज़िला', 'तहसील', 'district', 'municipality']):
+                            continue
+                        seen_titles.add(title)
+                        safe_title = title.replace(' ', '_')
+                        sum_url = f"https://{wiki_lang}.wikipedia.org/api/rest_v1/page/summary/{safe_title}"
+                        extract_text = ''
+                        page_url = f"https://{wiki_lang}.wikipedia.org/wiki/{safe_title}"
+                        try:
+                            s_res = client.get(sum_url)
+                            if s_res.status_code == 200 and s_res.text.strip():
+                                s_json = s_res.json()
+                                extract_text = (s_json.get('extract') or '').strip()
+                                page_url = s_json.get('content_urls', {}).get('desktop', {}).get('page', page_url)
+                        except Exception:
+                            pass
+
+                        if non_geo_topic and extract_text and any(geo in extract_text[:120].lower() for geo in ['भारतीय राज्य', 'एक जिला है', 'is a district', 'is a village']):
+                            continue
+
+                        if not extract_text:
+                            snippet = re.sub(r'<[^>]+>', '', item.get('snippet', '')).strip()
+                            extract_text = snippet
+
+                        claims = [s.strip() for s in re.split(r'[।\n.]+', extract_text) if len(s.strip()) > 20][:3]
+                        results.append({
+                            'title': title,
+                            'channel_title': f"Wikipedia ({wiki_lang.upper()})",
+                            'url': page_url,
+                            'source_type': 'WIKIPEDIA_API',
+                            'retrieval_date': retrieved_at,
+                            'supporting_claims': claims,
+                            'extract': extract_text[:800],
+                            'view_count': 0,
+                            'relevance_score': 0.92,
+                            'is_real_data': True,
+                            'is_verified_source': bool(extract_text),
+                        })
         except Exception as exc:
             logger.info("Wikipedia lookup unavailable (%s); continuing local-first.", exc)
 

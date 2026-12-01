@@ -58,7 +58,7 @@ class OllamaProvider(BaseAIProvider):
             'stream': False,
             'options': {
                 'temperature': kwargs.get('temperature', 0.35 if kwargs.get('format') == 'json' else 0.7),
-                'num_predict': kwargs.get('max_tokens', 1200),
+                'num_predict': kwargs.get('max_tokens', 2000),
             }
         }
         if system_prompt:

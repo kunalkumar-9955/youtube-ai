@@ -288,12 +288,12 @@ class FallbackAIProvider(BaseAIProvider):
                 is_myth = knowledge.get('is_mythology', False)
 
                 if is_hindi:
-                    hook_text = f"क्या आप {topic} के पीछे छिपे वास्तविक अर्थ को जानते हैं?"
+                    hook_text = f"क्या आप {topic} को विस्तार से जानते हैं?" if "अर्थ" in topic else f"क्या आप {topic} के पीछे छिपे वास्तविक अर्थ को जानते हैं?"
                     intro_text = (
-                        f"आइए परंपरा और पौराणिक कथाओं के संदर्भ में इन्हें सरल शब्दों में समझते हैं।"
-                        if is_myth else f"आइए {topic} से जुड़े मुख्य तथ्यों को सरल और सटीक क्रम में समझते हैं।"
+                        "आइए पौराणिक परंपरा और प्रतीकात्मक मान्यताओं के संदर्भ में इन्हें समझते हैं।"
+                        if is_myth else f"आइए {topic} से जुड़े मुख्य तथ्यों को क्रम से समझते हैं।"
                     )
-                    cta_text = "अगर यह जानकारी उपयोगी लगी, तो वीडियो को लाइक करें और ऐसी ही सटीक जानकारी के लिए चैनल को सब्सक्राइब करें।"
+                    cta_text = "अगर यह जानकारी उपयोगी लगी, तो वीडियो को लाइक करें और चैनल को सब्सक्राइब करें।"
                     storyline_text = f"{topic} के मुख्य बिंदुओं, संदर्भों और उनके वास्तविक अर्थ की क्रमबद्ध प्रस्तुति।"
                 else:
                     hook_text = f"Have you ever wondered what actually drives {topic}?"
@@ -354,8 +354,10 @@ class FallbackAIProvider(BaseAIProvider):
                 dur_stats = estimate_spoken_duration(full_text, 'hi' if is_hindi else 'en')
                 total_scene_dur = sum(s['estimated_duration_sec'] for s in scenes)
                 rec_note = None
-                if fmt == 'SHORTS' and dur_stats['estimated_duration_sec'] > 60:
-                    rec_note = f"Spoken word count ({dur_stats['word_count']} words, ~{dur_stats['estimated_duration_sec']}s) exceeds 60s; consider a 70-75s extended cut or converting to LONG_FORM rather than dropping factual depth."
+                effective_format = fmt
+                if fmt == 'SHORTS' and dur_stats['estimated_duration_sec'] > 70:
+                    effective_format = 'LONG_FORM'
+                    rec_note = f"Promoted from SHORTS to LONG_FORM (~{dur_stats['estimated_duration_sec']}s, {dur_stats['word_count']} words) to preserve all {len(structured_points)} explanations cleanly without unnatural rush."
 
                 pron_notes = []
                 if is_hindi and is_myth:
@@ -369,7 +371,7 @@ class FallbackAIProvider(BaseAIProvider):
                 mock_json = {
                     "title": topic,
                     "language": "hi" if is_hindi else "en",
-                    "format": fmt,
+                    "format": effective_format,
                     "hook": hook_text,
                     "storyline": storyline_text,
                     "content_points": structured_points,
