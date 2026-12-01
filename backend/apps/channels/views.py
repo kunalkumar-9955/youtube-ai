@@ -2,7 +2,7 @@ from django.conf import settings
 from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.permissions import IsAuthenticated, AllowAny, SAFE_METHODS
 from rest_framework.exceptions import PermissionDenied, NotFound
 from .models import YouTubeChannel, VideoDraft
 from .serializers import YouTubeChannelSerializer, VideoDraftSerializer
@@ -56,12 +56,20 @@ class YouTubeChannelDetailView(generics.RetrieveUpdateDestroyAPIView):
 class VideoDraftListCreateView(generics.ListCreateAPIView):
     """
     List video drafts for the user's workspaces or create a new draft.
+    In local DEBUG=True development mode, read-only GET matches ScriptVersionListView
+    and YouTubeChannelListCreateView so Script Studio -> Video Production works smoothly
+    while strictly preserving tenant filtering for authenticated users and auth on writes.
     """
     serializer_class = VideoDraftSerializer
     permission_classes = [IsAuthenticated, IsTenantMember]
 
+    def get_permissions(self):
+        if getattr(settings, 'DEBUG', False) and self.request.method in SAFE_METHODS:
+            return [AllowAny()]
+        return [IsAuthenticated(), IsTenantMember()]
+
     def get_queryset(self):
-        qs = VideoDraft.objects.for_user(self.request.user)
+        qs = VideoDraft.objects.for_user(self.request.user).prefetch_related('script_versions')
         channel_id = self.request.query_params.get('channel')
         if channel_id:
             qs = qs.filter(channel_id=channel_id)
@@ -86,8 +94,13 @@ class VideoDraftDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = VideoDraftSerializer
     permission_classes = [IsAuthenticated, IsTenantMember]
 
+    def get_permissions(self):
+        if getattr(settings, 'DEBUG', False) and self.request.method in SAFE_METHODS:
+            return [AllowAny()]
+        return [IsAuthenticated(), IsTenantMember()]
+
     def get_queryset(self):
-        return VideoDraft.objects.for_user(self.request.user)
+        return VideoDraft.objects.for_user(self.request.user).prefetch_related('script_versions')
 
     def perform_update(self, serializer):
         instance = serializer.instance

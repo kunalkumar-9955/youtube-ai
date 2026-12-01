@@ -51,6 +51,7 @@ export default function ProductionPage() {
 
   // Assembly State
   const [selectedDraftId, setSelectedDraftId] = useState<string>('');
+  const [draftsError, setDraftsError] = useState<string | null>(null);
   const [renderingVideo, setRenderingVideo] = useState(false);
   const [renderMessage, setRenderMessage] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
@@ -58,13 +59,17 @@ export default function ProductionPage() {
   const fetchData = async () => {
     try {
       setLoading(true);
+      setDraftsError(null);
       const [statusData, draftData] = await Promise.all([
         getMediaEngineStatus(),
-        getVideoDrafts()
+        getVideoDrafts(undefined, true).catch((err) => {
+          setDraftsError(err instanceof Error ? err.message : 'Unable to fetch video drafts.');
+          return [] as VideoDraft[];
+        })
       ]);
       setStatus(statusData);
       setDrafts(draftData);
-      if (draftData.length > 0 && !selectedDraftId) {
+      if (draftData.length > 0 && (!selectedDraftId || !draftData.some((d) => d.id === selectedDraftId))) {
         setSelectedDraftId(draftData[0].id);
       }
     } catch (err) {
@@ -287,24 +292,36 @@ export default function ProductionPage() {
                 <select
                   value={selectedDraftId}
                   onChange={(e) => setSelectedDraftId(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-red-500"
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-red-500 max-w-md"
                 >
                   {drafts.map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.title} ({d.status})
+                      {d.script_format ? `[${d.script_format}${d.estimated_duration_sec ? ` • ${d.estimated_duration_sec}s` : ''}] ` : ''}
+                      {d.title} ({d.status}) • {d.id.slice(0, 8)}
                     </option>
                   ))}
                 </select>
               </div>
             </div>
 
-            {selectedDraft ? (
+            {draftsError ? (
+              <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-center gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>Unable to load video drafts: {draftsError}</span>
+              </div>
+            ) : selectedDraft ? (
               <div className="bg-slate-950 border border-slate-800/80 rounded-xl p-5 space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-900 pb-3">
                   <div>
                     <h3 className="text-base font-bold text-white">{selectedDraft.title}</h3>
                     <p className="text-xs text-slate-400 mt-0.5">
                       Channel: <strong className="text-slate-300">{selectedDraft.channel_title || 'Default Channel'}</strong> • Workspace: <strong className="text-slate-300">{selectedDraft.organization_name || 'Studio'}</strong>
+                      {selectedDraft.script_format && (
+                        <> • Format: <strong className="text-cyan-300">{selectedDraft.script_format}</strong></>
+                      )}
+                      {selectedDraft.estimated_duration_sec ? (
+                        <> (~{selectedDraft.estimated_duration_sec}s)</>
+                      ) : null}
                     </p>
                   </div>
 
@@ -321,6 +338,24 @@ export default function ProductionPage() {
                     </span>
                   </div>
                 </div>
+
+                {selectedDraft.status === 'PENDING_APPROVAL' && (
+                  <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-start gap-2">
+                    <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Human Approval Required (PENDING_APPROVAL):</strong> This draft can assemble a local preview cut cleanly, while status remains <code>PENDING_APPROVAL</code> and YouTube publishing stays strictly locked until an authorized reviewer grants human approval.
+                    </span>
+                  </div>
+                )}
+
+                {['QUALITY_FAILED', 'NEEDS_REVISION', 'REJECTED', 'GENERATING'].includes(selectedDraft.status) && (
+                  <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-200 text-xs flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                    <span>
+                      Rendering disabled for status <strong>{selectedDraft.status}</strong>. Script must pass quality review before video assembly.
+                    </span>
+                  </div>
+                )}
 
                 {/* Video Render File & Hash Inspection */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">

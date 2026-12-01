@@ -60,3 +60,88 @@ class TestChannelEndpoints:
         url = reverse('channel_list_create')
         res = self.client.get(url)
         assert res.status_code == status.HTTP_401_UNAUTHORIZED
+
+    def test_video_production_draft_integration_preserves_pending_approval(self):
+        """
+        Regression test for Script Studio -> Video Production draft loading:
+        1. Unauthenticated /channels/videos/ is blocked (401) when DEBUG=False.
+        2. Local DEBUG=True workspace read matches /research/scripts/ and returns PENDING_APPROVAL drafts with format metadata without silently approving them.
+        3. Authenticated user gets only their workspace's drafts (multi-tenant isolation preserved).
+        """
+        from django.test import override_settings
+        from apps.channels.models import VideoDraft
+        from apps.research.models import ScriptVersion
+
+        draft = VideoDraft.objects.create(
+            organization=self.organization,
+            channel=YouTubeChannel.objects.create(
+                organization=self.organization,
+                channel_id='UC_PROD_SHORTS_01',
+                title='Production Shorts Channel'
+            ),
+            title='भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ',
+            script='1. तीसरा नेत्र...',
+            status='PENDING_APPROVAL',
+            quality_score=100.0,
+        )
+        sv = ScriptVersion.objects.create(
+            organization=self.organization,
+            draft=draft,
+            version_number=1,
+            title=draft.title,
+            language='hi',
+            format='SHORTS',
+            hook='क्या आप जानते हैं?',
+            storyline='Shorts storyline',
+            full_script_text='क्या आप जानते हैं? ...',
+            call_to_action='सब्सक्राइब करें।',
+            estimated_duration_sec=54,
+            word_count=118,
+            quality_status='PENDING_APPROVAL',
+        )
+
+        # Other organization draft must remain isolated when authenticated as user
+        other_org = Organization.objects.create(name='Other Studio')
+        other_chan = YouTubeChannel.objects.create(organization=other_org, channel_id='UC_OTHER_01', title='Other Chan')
+        other_draft = VideoDraft.objects.create(
+            organization=other_org,
+            channel=other_chan,
+            title='Other Tenant Draft',
+            script='Private text',
+            status='PENDING_APPROVAL',
+        )
+
+        url = reverse('video_draft_list_create')
+
+        # 1. Production strict auth check (DEBUG=False, unauthenticated -> 401)
+        self.client.force_authenticate(user=None)
+        with override_settings(DEBUG=False):
+            unauth_res = self.client.get(url)
+            assert unauth_res.status_code == status.HTTP_401_UNAUTHORIZED
+
+        # 2. Local dashboard dev parity (DEBUG=True GET returns draft & metadata while keeping PENDING_APPROVAL)
+        with override_settings(DEBUG=True):
+            dev_res = self.client.get(url)
+            assert dev_res.status_code == status.HTTP_200_OK
+            items = dev_res.json().get('results', dev_res.json())
+            match = [d for d in items if d['id'] == str(draft.id)]
+            assert len(match) == 1
+            assert match[0]['status'] == 'PENDING_APPROVAL'
+            assert match[0]['script_format'] == 'SHORTS'
+            assert match[0]['latest_script_version_id'] == str(sv.id)
+            assert match[0]['estimated_duration_sec'] == 54
+            assert match[0]['approved_by'] is None
+
+            # POST creation still requires authentication even when DEBUG=True
+            post_unauth = self.client.post(url, {'title': 'Rogue'}, format='json')
+            assert post_unauth.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
+
+        # 3. Authenticated workspace user still strictly tenant-isolated
+        self.client.force_authenticate(user=self.user)
+        with override_settings(DEBUG=True):
+            auth_res = self.client.get(url)
+            assert auth_res.status_code == status.HTTP_200_OK
+            auth_items = auth_res.json().get('results', auth_res.json())
+            auth_ids = {d['id'] for d in auth_items}
+            assert str(draft.id) in auth_ids
+            assert str(other_draft.id) not in auth_ids

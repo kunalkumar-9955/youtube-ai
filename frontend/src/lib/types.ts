@@ -81,6 +81,9 @@ export interface VideoDraft {
   channel: string;
   channel_title: string;
   parent_draft?: string | null;
+  latest_script_version_id?: string | null;
+  script_format?: 'SHORTS' | 'LONG_FORM' | null;
+  estimated_duration_sec?: number | null;
   title: string;
   script: string;
   description: string;

@@ -42,6 +42,27 @@ class VideoDraftSerializer(serializers.ModelSerializer):
     organization_name = serializers.CharField(source='organization.name', read_only=True)
     channel_title = serializers.CharField(source='channel.title', read_only=True)
     approver_username = serializers.CharField(source='approved_by.username', read_only=True)
+    latest_script_version_id = serializers.SerializerMethodField()
+    script_format = serializers.SerializerMethodField()
+    estimated_duration_sec = serializers.SerializerMethodField()
+
+    def _get_latest_script(self, obj):
+        if hasattr(obj, '_prefetched_objects_cache') and 'script_versions' in obj._prefetched_objects_cache:
+            versions = sorted(obj.script_versions.all(), key=lambda s: s.version_number, reverse=True)
+            return versions[0] if versions else None
+        return obj.script_versions.order_by('-version_number').first()
+
+    def get_latest_script_version_id(self, obj):
+        sv = self._get_latest_script(obj)
+        return str(sv.id) if sv else None
+
+    def get_script_format(self, obj):
+        sv = self._get_latest_script(obj)
+        return sv.format if sv else None
+
+    def get_estimated_duration_sec(self, obj):
+        sv = self._get_latest_script(obj)
+        return sv.estimated_duration_sec if sv else None
 
     class Meta:
         model = VideoDraft
@@ -57,6 +78,9 @@ class VideoDraftSerializer(serializers.ModelSerializer):
             'tags',
             'status',
             'parent_draft',
+            'latest_script_version_id',
+            'script_format',
+            'estimated_duration_sec',
             'quality_score',
             'quality_breakdown',
             'detected_issues',

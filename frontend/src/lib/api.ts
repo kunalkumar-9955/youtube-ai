@@ -191,14 +191,23 @@ export async function getScriptVersions(draftId?: string): Promise<ScriptVersion
   }
 }
 
-export async function getVideoDrafts(channelId?: string): Promise<VideoDraft[]> {
+export async function getVideoDrafts(channelId?: string, throwOnError = false): Promise<VideoDraft[]> {
   try {
     const url = channelId ? `${API_BASE}/channels/videos/?channel=${channelId}` : `${API_BASE}/channels/videos/`;
     const res = await fetchWithTimeout(url, { cache: 'no-store' });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      if (throwOnError) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Failed to load video drafts (HTTP ${res.status})`);
+      }
+      return [];
+    }
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
-  } catch {
+  } catch (err) {
+    if (throwOnError) {
+      throw err;
+    }
     return [];
   }
 }
