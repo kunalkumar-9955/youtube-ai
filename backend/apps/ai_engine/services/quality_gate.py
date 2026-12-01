@@ -57,15 +57,29 @@ def strip_production_directions(text: str) -> str:
     return re.sub(r'\s+', ' ', cleaned).strip()
 
 
-def estimate_spoken_duration(text: str, language: str = 'en') -> Dict[str, int]:
-    """Estimates realistic spoken duration based on clean narration word count."""
+def _get_speech_rate_wps(language: str = 'en') -> float:
+    """Resolve configurable words-per-second speech rate from Django settings safely."""
+    default_hi = 2.2
+    default_en = 2.5
+    try:
+        from django.conf import settings
+        if settings.configured:
+            if language == 'hi':
+                return float(getattr(settings, 'HINDI_SPEECH_RATE_WPS', default_hi))
+            return float(getattr(settings, 'ENGLISH_SPEECH_RATE_WPS', default_en))
+    except Exception:
+        pass
+    return default_hi if language == 'hi' else default_en
+
+
+def estimate_spoken_duration(text: str, language: str = 'en') -> Dict[str, Any]:
+    """Estimates realistic spoken duration based on clean narration word count and speech rate."""
     clean = strip_production_directions(text)
     words = [w for w in clean.split() if w.strip()]
     wc = len(words)
-    # Hindi spoken narration averages ~2.1-2.2 words/sec; English ~2.4-2.5 words/sec
-    wps = 2.15 if language == 'hi' else 2.45
+    wps = _get_speech_rate_wps(language)
     est_sec = max(int(round(wc / wps)), 1) if wc > 0 else 0
-    return {'word_count': wc, 'estimated_duration_sec': est_sec}
+    return {'word_count': wc, 'estimated_duration_sec': est_sec, 'speech_rate_wps': wps}
 
 
 def _jaccard_similarity(text_a: str, text_b: str) -> float:

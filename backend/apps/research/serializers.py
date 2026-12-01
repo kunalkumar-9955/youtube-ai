@@ -46,7 +46,7 @@ class ScriptVersionSerializer(serializers.ModelSerializer):
             'full_script_text', 'call_to_action', 'estimated_duration_sec', 'word_count',
             'pronunciation_notes', 'music_mood', 'quality_score', 'quality_breakdown',
             'detected_issues', 'defect_flags', 'quality_status', 'voice_readiness',
-            'visual_readiness', 'provenance', 'created_at'
+            'visual_readiness', 'provenance', 'generation_metadata', 'created_at'
         ]
         read_only_fields = ['id', 'created_at']
 
@@ -54,5 +54,6 @@ class WorkflowTriggerSerializer(serializers.Serializer):
     topic = serializers.CharField(max_length=255)
     organization_id = serializers.UUIDField(required=False)
     language = serializers.ChoiceField(choices=['en', 'hi'], default='en')
+    target_format = serializers.ChoiceField(choices=['SHORTS', 'LONG_FORM'], required=False, allow_null=True)
     async_execution = serializers.BooleanField(default=False)
     parent_draft_id = serializers.UUIDField(required=False, allow_null=True)

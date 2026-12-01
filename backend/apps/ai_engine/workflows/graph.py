@@ -8,6 +8,7 @@ from apps.ai_engine.workflows.agents.topic_discovery_agent import topic_discover
 from apps.ai_engine.workflows.agents.strategy_agent import strategy_agent_node
 from apps.ai_engine.workflows.agents.script_agent import script_agent_node
 from apps.ai_engine.workflows.agents.review_agent import review_agent_node
+from apps.ai_engine.workflows.provenance import build_generation_metadata
 from apps.ai_engine.services.quality_gate import ScriptQualityGate
 
 logger = logging.getLogger('tubepilot.workflows.graph')
@@ -51,7 +52,8 @@ def run_full_pipeline(
     topic_title: str,
     organization_id: str,
     language: str = 'en',
-    parent_draft_id: Optional[str] = None
+    parent_draft_id: Optional[str] = None,
+    target_format: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Executes the complete multi-agent workflow and persists artifacts into PostgreSQL 18.
@@ -61,6 +63,7 @@ def run_full_pipeline(
         'topic_title': topic_title,
         'organization_id': str(organization_id),
         'target_language': language,
+        'target_format': target_format,
         'parent_draft_id': str(parent_draft_id) if parent_draft_id else None,
         'raw_sources': [],
         'knowledge_context': None,
@@ -70,6 +73,8 @@ def run_full_pipeline(
         'selected_idea': None,
         'script': None,
         'review_result': None,
+        'agent_providers': {},
+        'fallback_reasons': {},
         'status': 'INITIALIZED',
         'errors': [],
         'tokens_consumed': 0,
@@ -252,6 +257,15 @@ def run_full_pipeline(
                     'is_verified_research': report.get('is_verified_research', False),
                 }
 
+                gen_metadata = build_generation_metadata(
+                    agent_providers=final_state.get('agent_providers') or {},
+                    fallback_reasons=final_state.get('fallback_reasons') or {},
+                    script_data=script_data,
+                    raw_sources=final_state.get('raw_sources') or [],
+                    knowledge_ctx=final_state.get('knowledge_context'),
+                    target_format=target_format,
+                )
+
                 script_ver = ScriptVersion.objects.create(
                     organization=org,
                     draft=draft,
@@ -277,7 +291,8 @@ def run_full_pipeline(
                     quality_status=draft_status,
                     voice_readiness=gate_res['voice_readiness'],
                     visual_readiness=gate_res['visual_readiness'],
-                    provenance=script_data.get('provenance', 'PRIMARY_OLLAMA'),
+                    provenance=gen_metadata['pipeline_provenance'],
+                    generation_metadata=gen_metadata,
                 )
                 final_state['persisted_draft_id'] = str(draft.id)
                 final_state['persisted_script_version_id'] = str(script_ver.id)

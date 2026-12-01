@@ -360,7 +360,7 @@ class TestAIEngineRegression:
 
         script = result['script']
         assert script is not None
-        assert script['provenance'] == 'FALLBACK_SIMULATED'
+        assert script['provenance'] == 'FALLBACK_GROUNDED'
         assert len(script['content_points']) == 5
         joined = " ".join(p['heading'] + " " + p['explanation'] for p in script['content_points'])
         for term in ['नेत्र', 'नीलकंठ', 'गंगा', 'त्रिशूल', 'डमरू']:
@@ -427,5 +427,73 @@ class TestAIEngineRegression:
         is_safe, reason = gateway.verify_upload_safety(bad_draft, target_visibility='PUBLIC')
         assert is_safe is False
         assert 'QUALITY_FAILED' in reason
+
+    def test_configurable_speech_rate_and_shorts_synthesis(self):
+        """Verify configurable HINDI_SPEECH_RATE_WPS and concise 30-60s SHORTS keeping all 5 Shiva points."""
+        from django.test import override_settings
+        from apps.ai_engine.services.quality_gate import estimate_spoken_duration
+        from apps.ai_engine.workflows.graph import run_full_pipeline
+
+        sample_hi = " ".join(["शब्द"] * 110)
+        with override_settings(HINDI_SPEECH_RATE_WPS=2.2):
+            s_fast = estimate_spoken_duration(sample_hi, language='hi')
+            assert s_fast['estimated_duration_sec'] == 50
+            assert s_fast['speech_rate_wps'] == 2.2
+        with override_settings(HINDI_SPEECH_RATE_WPS=2.0):
+            s_slow = estimate_spoken_duration(sample_hi, language='hi')
+            assert s_slow['estimated_duration_sec'] == 55
+            assert s_slow['speech_rate_wps'] == 2.0
+
+        topic = "भगवान शिव से जुड़ी 5 रहस्यमयी पौराणिक मान्यताएँ और उनके अर्थ"
+        with patch('apps.ai_engine.providers.ollama_provider.OllamaProvider.generate_structured', side_effect=httpx.ReadTimeout("timeout")):
+            result = run_full_pipeline(
+                topic_title=topic,
+                organization_id="00000000-0000-0000-0000-000000000001",
+                language="hi",
+                target_format="SHORTS",
+            )
+
+        script = result['script']
+        assert script['format'] == 'SHORTS'
+        assert 30 <= script['estimated_duration_sec'] <= 60
+        assert len(script['content_points']) == 5
+        neel = [p for p in script['content_points'] if 'नीलकंठ' in p['heading']]
+        assert neel and neel[0]['claim_type'] == 'TRADITIONAL_BELIEF'
+        assert result['review_result']['passed'] is True
+        assert result['review_result']['score_100'] >= 75
+
+    def test_truthful_mixed_provider_and_grounded_provenance(self):
+        """Verify MIXED_PROVIDER & per-agent fallback tracking when Script Agent times out while other agents use Ollama."""
+        from apps.ai_engine.workflows.provenance import compute_pipeline_provenance, build_generation_metadata
+
+        agent_providers = {
+            'research_agent': 'LIVE_OLLAMA',
+            'topic_discovery_agent': 'LIVE_OLLAMA',
+            'strategy_agent': 'LIVE_OLLAMA',
+            'script_agent': 'FALLBACK_GROUNDED',
+            'review_agent': 'LIVE_OLLAMA',
+        }
+        fallback_reasons = {'script_agent': 'ReadTimeout: Ollama request timed out after 120s'}
+
+        assert compute_pipeline_provenance(agent_providers, fallback_reasons, 'FALLBACK_GROUNDED') == 'MIXED_PROVIDER'
+        assert compute_pipeline_provenance(
+            {k: 'LIVE_OLLAMA' for k in agent_providers}, {}, 'LIVE_OLLAMA'
+        ) == 'LIVE_OLLAMA'
+
+        meta = build_generation_metadata(
+            agent_providers=agent_providers,
+            fallback_reasons=fallback_reasons,
+            script_data={'provenance': 'FALLBACK_GROUNDED', 'word_count': 112, 'estimated_duration_sec': 51},
+            raw_sources=[{'title': 'शिव', 'url': 'https://hi.wikipedia.org/wiki/%E0%A4%B6%E0%A4%BF%E0%A4%B5'}],
+            knowledge_ctx={'is_verified_research': True, 'reference_points': [{'heading': 'x'}]},
+            target_format='SHORTS',
+        )
+        assert meta['pipeline_provenance'] == 'MIXED_PROVIDER'
+        assert meta['script_provider'] == 'FALLBACK_GROUNDED'
+        assert meta['fallback_used'] is True
+        assert 'ReadTimeout' in meta['fallback_reason']
+        assert meta['agent_providers']['research_agent'] == 'LIVE_OLLAMA'
+        assert meta['agent_providers']['script_agent'] == 'FALLBACK_GROUNDED'
+        assert len(meta['retrieved_source_urls']) == 1
 
 

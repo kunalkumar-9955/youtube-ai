@@ -105,6 +105,7 @@ class TriggerResearchWorkflowView(APIView):
 
         topic_title = data['topic']
         lang = data.get('language', 'en')
+        target_format = data.get('target_format')
         is_async = data.get('async_execution', False)
         parent_draft_id = data.get('parent_draft_id')
 
@@ -119,6 +120,7 @@ class TriggerResearchWorkflowView(APIView):
                 str(topic_obj.id),
                 str(org_id),
                 parent_draft_id=str(parent_draft_id) if parent_draft_id else None,
+                target_format=target_format,
             )
             return Response({
                 'status': 'queued',
@@ -133,6 +135,7 @@ class TriggerResearchWorkflowView(APIView):
             organization_id=str(org_id),
             language=lang,
             parent_draft_id=str(parent_draft_id) if parent_draft_id else None,
+            target_format=target_format,
         )
         return Response({
             'status': 'completed',

@@ -69,6 +69,7 @@ class FallbackAIProvider(BaseAIProvider):
                     'heading': pt['heading'],
                     'claim_type': pt['claim_type'],
                     'explanation': pt['explanation'],
+                    'short_explanation': pt.get('short_explanation', ''),
                 }
                 for pt in ref_points
             ]
@@ -279,45 +280,87 @@ class FallbackAIProvider(BaseAIProvider):
 
             elif 'ScriptOutput' in sys_str:
                 from apps.ai_engine.services.quality_gate import estimate_spoken_duration
-                fmt = "SHORTS" if "SHORTS" in prompt.upper() else "LONG_FORM"
+                fmt_match = re.search(r"Target Format:\s*(SHORTS|LONG_FORM)", prompt, re.IGNORECASE)
+                if fmt_match:
+                    fmt = fmt_match.group(1).upper()
+                else:
+                    fmt = "SHORTS" if "SHORTS" in prompt.upper() else "LONG_FORM"
+
                 points = self._extract_factual_points_from_prompt(prompt)
                 knowledge = ks.gather_topic_research(topic, language='hi' if is_hindi else 'en')
                 if not points:
                     points = self._build_general_points(topic, knowledge, is_hindi)
+                else:
+                    ref_short_map = {
+                        rp['heading']: rp.get('short_explanation', '')
+                        for rp in knowledge.get('reference_points', [])
+                        if rp.get('short_explanation')
+                    }
+                    for pt in points:
+                        if pt['heading'] in ref_short_map:
+                            pt['short_explanation'] = ref_short_map[pt['heading']]
 
                 is_myth = knowledge.get('is_mythology', False)
+                lang_code = 'hi' if is_hindi else 'en'
+                is_shorts_mode = (fmt == 'SHORTS')
 
                 if is_hindi:
-                    hook_text = f"क्या आप {topic} को विस्तार से जानते हैं?" if "अर्थ" in topic else f"क्या आप {topic} के पीछे छिपे वास्तविक अर्थ को जानते हैं?"
-                    intro_text = (
-                        "आइए पौराणिक परंपरा और प्रतीकात्मक मान्यताओं के संदर्भ में इन्हें समझते हैं।"
-                        if is_myth else f"आइए {topic} से जुड़े मुख्य तथ्यों को क्रम से समझते हैं।"
-                    )
-                    cta_text = "अगर यह जानकारी उपयोगी लगी, तो वीडियो को लाइक करें और चैनल को सब्सक्राइब करें।"
+                    if is_shorts_mode:
+                        hook_text = f"क्या आप {topic} जानते हैं?"
+                        intro_text = ""
+                        cta_text = "लाइक करें और चैनल सब्सक्राइब करें।"
+                    else:
+                        hook_text = f"क्या आप {topic} को विस्तार से जानते हैं?" if "अर्थ" in topic else f"क्या आप {topic} के पीछे छिपे वास्तविक अर्थ को जानते हैं?"
+                        intro_text = (
+                            "आइए पौराणिक परंपरा और प्रतीकात्मक मान्यताओं के संदर्भ में इन्हें समझते हैं।"
+                            if is_myth else f"आइए {topic} से जुड़े मुख्य तथ्यों को क्रम से समझते हैं।"
+                        )
+                        cta_text = "अगर यह जानकारी उपयोगी लगी, तो वीडियो को लाइक करें और चैनल को सब्सक्राइब करें।"
                     storyline_text = f"{topic} के मुख्य बिंदुओं, संदर्भों और उनके वास्तविक अर्थ की क्रमबद्ध प्रस्तुति।"
                 else:
-                    hook_text = f"Have you ever wondered what actually drives {topic}?"
-                    intro_text = f"Let's break down the essential facts and context behind {topic} without unnecessary filler."
-                    cta_text = "If you found this breakdown informative, like this video and subscribe for more verified insights."
+                    if is_shorts_mode:
+                        hook_text = f"Here is what actually matters about {topic}!"
+                        intro_text = ""
+                        cta_text = "Like and subscribe for more verified insights."
+                    else:
+                        hook_text = f"Have you ever wondered what actually drives {topic}?"
+                        intro_text = f"Let's break down the essential facts and context behind {topic} without unnecessary filler."
+                        cta_text = "If you found this breakdown informative, like this video and subscribe for more verified insights."
                     storyline_text = f"Structured multi-point explanation of {topic} with clear context."
+
+                def _condense_for_shorts(exp_text: str) -> str:
+                    clean = exp_text.strip()
+                    first = re.split(r'[।.]', clean)[0].strip()
+                    words = first.split()
+                    if len(words) > 15:
+                        clauses = re.split(r',\s*(?:जिससे|जो|और)\s+', first)
+                        if clauses and len(clauses[0].split()) >= 8:
+                            first = clauses[0].strip()
+                    end_mark = '।' if is_hindi else '.'
+                    return first if first.endswith(('।', '.', '!', '?')) else f"{first}{end_mark}"
 
                 structured_points = []
                 scenes = []
-                # Scene 1: Hook + Intro
+                scene1_narr = f"{hook_text} {intro_text}".strip() if intro_text else hook_text
+                scene1_dur = max(estimate_spoken_duration(scene1_narr, lang_code)['estimated_duration_sec'], 4 if is_shorts_mode else 6)
                 scenes.append({
                     "scene_number": 1,
                     "visual_cue": f"मुख्य शीर्षक कार्ड एवं विषय से संबंधित पृष्ठभूमि चित्रण: {topic}" if is_hindi else f"Title slate & contextual visual for {topic}",
-                    "narration": f"{hook_text} {intro_text}",
-                    "estimated_duration_sec": 8,
+                    "narration": scene1_narr,
+                    "estimated_duration_sec": scene1_dur,
                     "transition": "CROSSFADE",
                     "visual_generation_prompt": f"Calm respectful cultural illustration representing {topic}, high-contrast readable typography slate" if is_hindi else f"Clean editorial motion card introducing {topic}",
                     "sfx_suggestion": "Soft ambient chime"
                 })
 
-                narration_paragraphs = [hook_text, intro_text]
+                narration_paragraphs = [hook_text] + ([intro_text] if intro_text else [])
                 for idx, pt in enumerate(points, start=1):
                     heading = pt['heading']
-                    explanation = pt['explanation']
+                    full_explanation = pt['explanation']
+                    if is_shorts_mode:
+                        explanation = pt.get('short_explanation') or _condense_for_shorts(full_explanation)
+                    else:
+                        explanation = full_explanation
                     ctype = pt.get('claim_type', 'FACTUAL_VERIFIED')
                     structured_points.append({
                         "point_number": idx,
@@ -325,9 +368,9 @@ class FallbackAIProvider(BaseAIProvider):
                         "explanation": explanation,
                         "claim_type": ctype,
                     })
-                    point_narr = f"{idx}. {heading} — {explanation}"
+                    point_narr = f"{idx}. {heading}: {explanation}" if is_shorts_mode else f"{idx}. {heading} — {explanation}"
                     narration_paragraphs.append(point_narr)
-                    est_pt_dur = max(estimate_spoken_duration(point_narr, 'hi' if is_hindi else 'en')['estimated_duration_sec'], 7)
+                    est_pt_dur = max(estimate_spoken_duration(point_narr, lang_code)['estimated_duration_sec'], 5 if is_shorts_mode else 7)
                     scenes.append({
                         "scene_number": idx + 1,
                         "visual_cue": f"बिंदु {idx}: '{heading}' का प्रतीकात्मक या विषयगत चित्रण एवं मुख्य कीवर्ड।" if is_hindi else f"Point {idx}: Diagram or visual card illustrating '{heading}'.",
@@ -338,12 +381,12 @@ class FallbackAIProvider(BaseAIProvider):
                         "sfx_suggestion": "Subtle transition whoosh"
                     })
 
-                # Closing Scene: CTA
+                cta_dur = max(estimate_spoken_duration(cta_text, lang_code)['estimated_duration_sec'], 3 if is_shorts_mode else 6)
                 scenes.append({
                     "scene_number": len(scenes) + 1,
                     "visual_cue": "सारांश कार्ड एवं सब्सक्राइब कॉल-टू-एक्शन आइकन।" if is_hindi else "Summary card with clean Subscribe CTA overlay.",
                     "narration": cta_text,
-                    "estimated_duration_sec": 6,
+                    "estimated_duration_sec": cta_dur,
                     "transition": "FADE_OUT",
                     "visual_generation_prompt": "Clean outro card with subtle subscribe icon and key takeaway text",
                     "sfx_suggestion": "Soft outro tone"
@@ -351,13 +394,30 @@ class FallbackAIProvider(BaseAIProvider):
                 narration_paragraphs.append(cta_text)
                 full_text = "\n\n".join(narration_paragraphs)
 
-                dur_stats = estimate_spoken_duration(full_text, 'hi' if is_hindi else 'en')
-                total_scene_dur = sum(s['estimated_duration_sec'] for s in scenes)
+                dur_stats = estimate_spoken_duration(full_text, lang_code)
+                total_scene_dur = max(dur_stats['estimated_duration_sec'], sum(s['estimated_duration_sec'] for s in scenes))
+                # Use speech-rate-grounded spoken duration as authoritative timing unless scenes add substantial buffer
+                authoritative_dur = dur_stats['estimated_duration_sec']
                 rec_note = None
                 effective_format = fmt
-                if fmt == 'SHORTS' and dur_stats['estimated_duration_sec'] > 70:
+                if fmt == 'SHORTS' and authoritative_dur > 65:
                     effective_format = 'LONG_FORM'
-                    rec_note = f"Promoted from SHORTS to LONG_FORM (~{dur_stats['estimated_duration_sec']}s, {dur_stats['word_count']} words) to preserve all {len(structured_points)} explanations cleanly without unnatural rush."
+                    rec_note = f"Promoted from SHORTS to LONG_FORM (~{authoritative_dur}s, {dur_stats['word_count']} words) to preserve all {len(structured_points)} explanations cleanly without unnatural rush."
+
+                has_wiki = bool(knowledge.get('is_verified_research'))
+                has_curated = bool(knowledge.get('reference_points'))
+                if has_wiki and has_curated:
+                    grounding_mode = "LIVE_WIKIPEDIA_AND_CURATED_REF"
+                    fallback_prov = "FALLBACK_GROUNDED"
+                elif has_wiki:
+                    grounding_mode = "LIVE_WIKIPEDIA"
+                    fallback_prov = "FALLBACK_GROUNDED"
+                elif has_curated:
+                    grounding_mode = "CURATED_OFFLINE_REF"
+                    fallback_prov = "FALLBACK_GROUNDED"
+                else:
+                    grounding_mode = "HEURISTIC_UNGROUNDED"
+                    fallback_prov = "FALLBACK_SIMULATED"
 
                 pron_notes = []
                 if is_hindi and is_myth:
@@ -370,7 +430,7 @@ class FallbackAIProvider(BaseAIProvider):
 
                 mock_json = {
                     "title": topic,
-                    "language": "hi" if is_hindi else "en",
+                    "language": lang_code,
                     "format": effective_format,
                     "hook": hook_text,
                     "storyline": storyline_text,
@@ -378,12 +438,22 @@ class FallbackAIProvider(BaseAIProvider):
                     "scenes": scenes,
                     "call_to_action": cta_text,
                     "full_script_text": full_text,
-                    "estimated_duration_sec": total_scene_dur,
+                    "estimated_duration_sec": authoritative_dur,
                     "word_count": dur_stats['word_count'],
                     "music_mood": "Calm meditative tanpura & flute ambient pad" if (is_hindi and is_myth) else "Subtle lo-fi documentary ambient",
                     "pronunciation_notes": pron_notes,
                     "recommended_duration_note": rec_note,
-                    "provenance": "FALLBACK_SIMULATED",
+                    "provenance": fallback_prov,
+                    "generation_metadata": {
+                        "provider": "FallbackAIProvider",
+                        "model": self.model_name,
+                        "grounding_mode": grounding_mode,
+                        "retrieved_source_urls": [s.get('url', '') for s in knowledge.get('sources', []) if s.get('url')],
+                        "speech_rate_wps": dur_stats.get('speech_rate_wps'),
+                        "word_count": dur_stats['word_count'],
+                        "scene_duration_sum_sec": sum(s['estimated_duration_sec'] for s in scenes),
+                        "target_format_requested": fmt,
+                    },
                 }
 
             elif 'QualityReviewResult' in sys_str:

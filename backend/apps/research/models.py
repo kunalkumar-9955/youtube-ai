@@ -133,7 +133,8 @@ class ScriptVersion(BaseTenantModel):
     quality_status = models.CharField(max_length=32, blank=True, default='PENDING_REVIEW')
     voice_readiness = models.JSONField(default=dict, blank=True)
     visual_readiness = models.JSONField(default=dict, blank=True)
-    provenance = models.CharField(max_length=64, blank=True, default='PRIMARY_LLM')
+    provenance = models.CharField(max_length=64, blank=True, default='LIVE_OLLAMA')
+    generation_metadata = models.JSONField(default=dict, blank=True, help_text="Provider provenance, fallback reasons, retrieved source IDs, and per-agent execution trace")
 
     class Meta:
         verbose_name = 'Script Version'

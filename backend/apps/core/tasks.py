@@ -11,7 +11,7 @@ def add_test_task(self, x, y):
     return x + y
 
 @shared_task(bind=True)
-def execute_research_workflow_task(self, topic_id, organization_id, parent_draft_id=None):
+def execute_research_workflow_task(self, topic_id, organization_id, parent_draft_id=None, target_format=None):
     """
     Asynchronous Celery task orchestrating LangGraph research workflow.
     Integrated with central TaskLifecycleManager.
@@ -41,6 +41,7 @@ def execute_research_workflow_task(self, topic_id, organization_id, parent_draft
             organization_id=organization_id,
             language=topic.target_language or 'en',
             parent_draft_id=parent_draft_id,
+            target_format=target_format,
         )
         
         has_errors = bool(result.get('errors'))

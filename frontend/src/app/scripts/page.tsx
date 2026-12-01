@@ -229,6 +229,48 @@ export default function ScriptsPage() {
                         ↳ Replacement revision linked to parent draft: {activeScript.parent_draft}
                       </p>
                     )}
+                    {activeScript.generation_metadata && Object.keys(activeScript.generation_metadata).length > 0 && (
+                      <div className="mt-2 p-2.5 rounded-lg bg-slate-950/70 border border-slate-800/80 text-[11px] font-mono text-slate-300 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-slate-400">Pipeline:</span>
+                          <span className="text-emerald-300">{activeScript.generation_metadata.pipeline_provenance || activeScript.provenance}</span>
+                          {activeScript.generation_metadata.script_provider && (
+                            <>
+                              <span className="text-slate-600">|</span>
+                              <span className="text-slate-400">Script Agent:</span>
+                              <span className="text-cyan-300">{activeScript.generation_metadata.script_provider}</span>
+                            </>
+                          )}
+                          {activeScript.generation_metadata.grounding_mode && (
+                            <>
+                              <span className="text-slate-600">|</span>
+                              <span className="text-slate-400">Grounding:</span>
+                              <span className="text-amber-300">{activeScript.generation_metadata.grounding_mode}</span>
+                            </>
+                          )}
+                          {activeScript.generation_metadata.speech_rate_wps && (
+                            <>
+                              <span className="text-slate-600">|</span>
+                              <span className="text-slate-400">Rate: {activeScript.generation_metadata.speech_rate_wps} wps</span>
+                            </>
+                          )}
+                        </div>
+                        {activeScript.generation_metadata.agent_providers && Object.keys(activeScript.generation_metadata.agent_providers).length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {Object.entries(activeScript.generation_metadata.agent_providers).map(([agent, prov]) => (
+                              <span key={agent} className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] text-slate-300">
+                                {agent.replace('_agent', '')}: {prov}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {activeScript.generation_metadata.fallback_reason && (
+                          <p className="text-[10px] text-amber-400/90 truncate" title={activeScript.generation_metadata.fallback_reason}>
+                            Fallback reason: {activeScript.generation_metadata.fallback_reason}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Safety Badge */}

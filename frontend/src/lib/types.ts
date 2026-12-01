@@ -248,6 +248,23 @@ export interface ScriptVersion {
     is_motion_video?: boolean;
   };
   provenance?: string;
+  generation_metadata?: {
+    pipeline_provenance?: string;
+    script_provider?: string;
+    provider?: string;
+    model?: string;
+    fallback_used?: boolean;
+    fallback_reason?: string | null;
+    fallback_reasons?: Record<string, string>;
+    agent_providers?: Record<string, string>;
+    grounding_mode?: string;
+    retrieved_source_urls?: string[];
+    retrieved_source_titles?: string[];
+    speech_rate_wps?: number | null;
+    word_count?: number;
+    estimated_duration_sec?: number;
+    target_format_requested?: string | null;
+  };
   created_at: string;
 }
 

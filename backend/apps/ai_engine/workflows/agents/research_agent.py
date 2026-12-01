@@ -2,6 +2,7 @@ import logging
 from typing import Dict, Any
 from apps.ai_engine.workflows.state import ResearchWorkflowState
 from apps.ai_engine.workflows.schemas import ResearchReport
+from apps.ai_engine.workflows.provenance import resolve_agent_provenance, determine_fallback_provenance
 from apps.ai_engine.providers.factory import get_ai_provider
 from apps.research.services.youtube_service import YouTubeResearchService
 from apps.research.services.knowledge_service import TopicKnowledgeService
@@ -34,6 +35,8 @@ def research_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
 
     provider = get_ai_provider()
     is_fallback_provider = provider.__class__.__name__ == 'FallbackAIProvider'
+    agent_providers = dict(state.get('agent_providers') or {})
+    fallback_reasons = dict(state.get('fallback_reasons') or {})
     sources_summary = "\n".join([
         f"- {s.get('title')} ({s.get('channel_title')}) [{s.get('source_type', 'METADATA')}]: {' '.join(s.get('supporting_claims', [])[:2])}"
         for s in raw_sources
@@ -64,12 +67,16 @@ def research_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
         if not report_dict.get('unverified_warnings') and knowledge_ctx.get('unverified_warnings'):
             report_dict['unverified_warnings'] = knowledge_ctx['unverified_warnings']
         report_dict['is_verified_research'] = knowledge_ctx.get('is_verified_research', False)
-        report_dict['provenance'] = 'FALLBACK_SIMULATED' if is_fallback_provider else 'PRIMARY_OLLAMA'
+        prov_label = resolve_agent_provenance(is_fallback_provider, knowledge_ctx)
+        report_dict['provenance'] = prov_label
+        agent_providers['research_agent'] = prov_label
 
         return {
             'raw_sources': raw_sources,
             'knowledge_context': knowledge_ctx,
             'research_report': report_dict,
+            'agent_providers': agent_providers,
+            'fallback_reasons': fallback_reasons,
             'tokens_consumed': state.get('tokens_consumed', 0) + (50 if is_fallback_provider else 120),
             'step_history': history,
             'status': 'RESEARCH_COMPLETED'
@@ -86,11 +93,16 @@ def research_agent_node(state: ResearchWorkflowState) -> Dict[str, Any]:
             )
             report_dict = report.model_dump()
             report_dict['is_verified_research'] = knowledge_ctx.get('is_verified_research', False)
-            report_dict['provenance'] = 'FALLBACK_SIMULATED'
+            prov_label = determine_fallback_provenance(knowledge_ctx)
+            report_dict['provenance'] = prov_label
+            agent_providers['research_agent'] = prov_label
+            fallback_reasons['research_agent'] = str(e)
             return {
                 'raw_sources': raw_sources,
                 'knowledge_context': knowledge_ctx,
                 'research_report': report_dict,
+                'agent_providers': agent_providers,
+                'fallback_reasons': fallback_reasons,
                 'tokens_consumed': state.get('tokens_consumed', 0) + 50,
                 'step_history': history,
                 'status': 'RESEARCH_COMPLETED'

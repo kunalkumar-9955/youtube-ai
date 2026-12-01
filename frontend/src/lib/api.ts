@@ -206,6 +206,7 @@ export async function getVideoDrafts(channelId?: string): Promise<VideoDraft[]> 
 export async function triggerResearchPipeline(params: {
   topic: string;
   language?: 'en' | 'hi';
+  target_format?: 'SHORTS' | 'LONG_FORM';
   organization_id?: string;
   async_execution?: boolean;
   parent_draft_id?: string | null;
@@ -227,6 +228,7 @@ export async function triggerResearchPipeline(params: {
     body: JSON.stringify({
       topic: params.topic,
       language: params.language || 'en',
+      target_format: params.target_format || undefined,
       organization_id: params.organization_id,
       async_execution: params.async_execution || false,
       parent_draft_id: params.parent_draft_id || undefined,

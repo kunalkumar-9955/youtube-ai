@@ -83,7 +83,8 @@ class ScriptOutput(BaseModel):
     music_mood: str = ''
     pronunciation_notes: List[str] = Field(default_factory=list)
     recommended_duration_note: Optional[str] = None
-    provenance: str = 'PRIMARY_LLM'
+    provenance: str = 'LIVE_OLLAMA'
+    generation_metadata: Dict[str, Any] = Field(default_factory=dict)
 
 class QualityReviewResult(BaseModel):
     """Output schema for Agent 5: Quality Review Agent"""
