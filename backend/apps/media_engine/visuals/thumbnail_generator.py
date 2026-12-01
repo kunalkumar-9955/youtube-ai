@@ -18,6 +18,7 @@ def draw_shaped_text_region(
     bold: bool = True,
     color_rgb: Tuple[int, int, int] = (255, 255, 255),
     shadow: bool = False,
+    align: str = 'left',
 ) -> bool:
     """
     Renders properly shaped Unicode/Devanagari text onto a Pillow canvas using Windows
@@ -34,10 +35,11 @@ def draw_shaped_text_region(
         pt_size = max(int(round(font_size * 0.72)), 10)
         with tempfile.NamedTemporaryFile(suffix='.png', delete=False) as tf:
             tmp_png = tf.name
+        align_val = "Center" if align == 'center' else ("Far" if align == 'right' else "Near")
         shadow_line = (
-            f"$sbrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(200, 0, 0, 0))\n"
+            f"$sbrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(210, 0, 0, 0))\n"
             f"$srect = New-Object System.Drawing.RectangleF 3, 3, {w - 4}, {h - 4}\n"
-            f"$g.DrawString($text, $font, $sbrush, $srect)\n"
+            f"$g.DrawString($text, $font, $sbrush, $srect, $fmt)\n"
         ) if shadow else ""
         ps = (
             "Add-Type -AssemblyName System.Drawing\n"
@@ -46,11 +48,13 @@ def draw_shaped_text_region(
             "$g = [System.Drawing.Graphics]::FromImage($bmp)\n"
             "$g.Clear([System.Drawing.Color]::Transparent)\n"
             "$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit\n"
+            "$fmt = New-Object System.Drawing.StringFormat\n"
+            f"$fmt.Alignment = [System.Drawing.StringAlignment]::{align_val}\n"
             f"$font = New-Object System.Drawing.Font('Nirmala UI', {pt_size}, [System.Drawing.FontStyle]::{style})\n"
             f"$brush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, {color_rgb[0]}, {color_rgb[1]}, {color_rgb[2]}))\n"
             f"{shadow_line}"
             f"$rect = New-Object System.Drawing.RectangleF 0, 0, {w - 4}, {h - 4}\n"
-            "$g.DrawString($text, $font, $brush, $rect)\n"
+            "$g.DrawString($text, $font, $brush, $rect, $fmt)\n"
             f"$bmp.Save('{tmp_png}', [System.Drawing.Imaging.ImageFormat]::Png)\n"
             "$g.Dispose(); $bmp.Dispose()\n"
         )

@@ -1,11 +1,15 @@
-import os
 import hashlib
 import logging
+import math
+import os
 import subprocess
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional, Set
 import imageio_ffmpeg
 
+from apps.media_engine.visuals.asset_resolver import validate_scene_visuals
+
 logger = logging.getLogger('tubepilot.media.assembler')
+
 
 def calculate_file_sha256(file_path: str) -> str:
     """Calculates cryptographic SHA-256 hash of a local binary file in 64KB blocks."""
@@ -15,49 +19,105 @@ def calculate_file_sha256(file_path: str) -> str:
             hasher.update(chunk)
     return hasher.hexdigest()
 
+
 def assemble_single_scene_clip(
     image_path: str,
     audio_path: str,
     output_clip_path: str,
-    duration_sec: float
+    duration_sec: float,
+    artwork_path: Optional[str] = None,
+    overlay_path: Optional[str] = None,
+    width: int = 1080,
+    height: int = 1920,
+    scene_index: int = 0,
+    enable_motion: bool = True,
 ) -> str:
     """
-    Renders an individual scene video clip combining a static visual card with voiceover narration.
+    Renders a single scene MP4 clip combining full-screen artwork (with subtle Ken Burns
+    zoom/pan & fade transitions when overlay_path/artwork_path provided) with audio narration.
     """
     ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
     os.makedirs(os.path.dirname(os.path.abspath(output_clip_path)), exist_ok=True)
+    dur = max(float(duration_sec), 1.0)
+    fps = 25
+    total_frames = max(int(math.ceil(dur * fps)) + 4, fps)
+    fade_d = min(0.30, dur * 0.2)
+    fade_out_st = max(dur - fade_d, 0.2)
 
-    cmd = [
-        ffmpeg_exe,
-        '-y',                      # Overwrite output if exists
-        '-loop', '1',              # Loop the static image
-        '-i', image_path,          # Input image
-        '-i', audio_path,          # Input audio
-        '-c:v', 'libx264',
-        '-tune', 'stillimage',
-        '-c:a', 'aac',
-        '-b:a', '192k',
-        '-pix_fmt', 'yuv420p',
-        '-t', str(max(duration_sec, 1.0)),
-        '-shortest',
-        output_clip_path
-    ]
+    if enable_motion and artwork_path and overlay_path and os.path.exists(artwork_path) and os.path.exists(overlay_path):
+        # Alternate gentle zoom-in vs zoom-out/pan across scenes for organic visual flow
+        mode = scene_index % 3
+        if mode == 0:
+            zp = f"zoompan=z='min(zoom+0.0007,1.10)':d={total_frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps}"
+        elif mode == 1:
+            zp = f"zoompan=z='1.08':d={total_frames}:x='(iw-iw/zoom)*on/{total_frames}':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps}"
+        else:
+            zp = f"zoompan=z='if(eq(on,1),1.10,max(1.00,zoom-0.0007))':d={total_frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps}"
+
+        filter_complex = (
+            f"[0:v]{zp}[bg];"
+            f"[1:v]scale={width}:{height}[hud];"
+            f"[bg][hud]overlay=0:0:shortest=1,"
+            f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f},"
+            f"format=yuv420p[v]"
+        )
+        cmd = [
+            ffmpeg_exe,
+            '-y',
+            '-i', artwork_path,
+            '-loop', '1',
+            '-i', overlay_path,
+            '-i', audio_path,
+            '-filter_complex', filter_complex,
+            '-map', '[v]',
+            '-map', '2:a',
+            '-c:v', 'libx264',
+            '-preset', 'veryfast',
+            '-c:a', 'aac',
+            '-b:a', '192k',
+            '-t', f"{dur:.3f}",
+            '-shortest',
+            output_clip_path,
+        ]
+    else:
+        cmd = [
+            ffmpeg_exe,
+            '-y',
+            '-loop', '1',
+            '-i', image_path,
+            '-i', audio_path,
+            '-vf', f"scale={width}:{height},fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f},format=yuv420p",
+            '-c:v', 'libx264',
+            '-tune', 'stillimage',
+            '-preset', 'veryfast',
+            '-c:a', 'aac',
+            '-b:a', '192k',
+            '-t', f"{dur:.3f}",
+            '-shortest',
+            output_clip_path,
+        ]
 
     res = subprocess.run(cmd, capture_output=True, text=True, errors='ignore')
     if res.returncode != 0:
         logger.error("FFmpeg clip assembly failed: %s", res.stderr)
-        raise RuntimeError(f"FFmpeg clip rendering failed: {res.stderr[-300:]}")
+        raise RuntimeError(f"FFmpeg clip rendering failed: {res.stderr[-400:]}")
     return output_clip_path
+
 
 def assemble_video_from_scenes(
     scenes: List[Dict[str, Any]],
     output_video_path: str,
-    temp_dir: Optional[str] = None
+    temp_dir: Optional[str] = None,
+    width: int = 1080,
+    height: int = 1920,
+    enable_motion: bool = True,
 ) -> Dict[str, Any]:
     """
-    Assembles a full multi-scene video from visual images and audio narration files.
-    Calculates exact duration, resolution, size, and cryptographic SHA-256 binary hash.
+    Validates every scene visual, renders scene clips with motion & transitions,
+    concatenates into a synchronized MP4, and computes SHA-256 hash.
     """
+    validate_scene_visuals(scenes)
+
     ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
     os.makedirs(os.path.dirname(os.path.abspath(output_video_path)), exist_ok=True)
     temp_dir = temp_dir or os.path.join(os.path.dirname(output_video_path), 'temp_clips')
@@ -66,22 +126,30 @@ def assemble_video_from_scenes(
     clip_paths = []
     total_duration = 0.0
 
-    # 1. Render individual scene clips
     for idx, sc in enumerate(scenes):
         img_p = sc['image_path']
         aud_p = sc['audio_path']
-        dur = sc.get('duration_sec', 5.0)
+        dur = float(sc.get('duration_sec', 5.0))
         total_duration += dur
-        
+
         clip_path = os.path.join(temp_dir, f"clip_{idx:03d}.mp4")
-        assemble_single_scene_clip(img_p, aud_p, clip_path, dur)
+        assemble_single_scene_clip(
+            image_path=img_p,
+            audio_path=aud_p,
+            output_clip_path=clip_path,
+            duration_sec=dur,
+            artwork_path=sc.get('artwork_path'),
+            overlay_path=sc.get('overlay_path'),
+            width=width,
+            height=height,
+            scene_index=idx,
+            enable_motion=enable_motion,
+        )
         clip_paths.append(clip_path)
 
-    # 2. Concat all scene clips using FFmpeg concat demuxer
     concat_list_file = os.path.join(temp_dir, 'concat_list.txt')
     with open(concat_list_file, 'w', encoding='utf-8') as f:
         for cp in clip_paths:
-            # Escape path for FFmpeg concat format
             norm_path = cp.replace('\\', '/')
             f.write(f"file '{norm_path}'\n")
 
@@ -91,13 +159,11 @@ def assemble_video_from_scenes(
         '-f', 'concat',
         '-safe', '0',
         '-i', concat_list_file,
-        '-c', 'copy',              # Stream copy without re-encoding
-        output_video_path
+        '-c', 'copy',
+        output_video_path,
     ]
-
     res = subprocess.run(concat_cmd, capture_output=True, text=True, errors='ignore')
     if res.returncode != 0:
-        # Fallback to re-encoding concat if stream copy fails
         concat_cmd_reencode = [
             ffmpeg_exe,
             '-y',
@@ -106,17 +172,15 @@ def assemble_video_from_scenes(
             '-i', concat_list_file,
             '-c:v', 'libx264',
             '-c:a', 'aac',
-            output_video_path
+            output_video_path,
         ]
         res = subprocess.run(concat_cmd_reencode, capture_output=True, text=True, errors='ignore')
         if res.returncode != 0:
-            raise RuntimeError(f"FFmpeg concat failed: {res.stderr[-300:]}")
+            raise RuntimeError(f"FFmpeg concat failed: {res.stderr[-400:]}")
 
-    # 3. Cryptographic integrity hash & metrics
     file_size = os.path.getsize(output_video_path)
     video_sha256 = calculate_file_sha256(output_video_path)
 
-    # Clean up intermediate clips
     for cp in clip_paths:
         try:
             if os.path.exists(cp):
@@ -138,21 +202,26 @@ def assemble_video_from_scenes(
         'scenes_count': len(scenes),
     }
 
+
 def assemble_draft_video(
     draft_id: str,
     output_dir: Optional[str] = None,
-    force_offline_audio: bool = False
+    force_offline_audio: bool = False,
+    force_offline_visuals: bool = False,
+    enable_motion: bool = True,
+    preview_only: bool = False,
+    output_filename: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     End-to-end synthesizer taking a VideoDraft and its ScriptVersion:
-    1. Generates voiceover narration for each scene (English or Hindi).
-    2. Generates storyboard visual card for each scene.
-    3. Assembles multi-scene video via FFmpeg.
-    4. Generates matching high-CTR thumbnail.
-    5. Updates VideoDraft with video_file_path and video_file_hash.
+    1. Resolves distinct, legally reusable Wikimedia Commons artwork (or local symbolic art) per scene.
+    2. Generates voiceover narration for each scene (English or Hindi).
+    3. Composes visual frames + transparent subtitle HUDs and validates every visual before render.
+    4. Assembles multi-scene MP4 with subtle Ken Burns motion and fade transitions via FFmpeg.
+    5. Optionally binds output cut + MediaAsset records while preserving PENDING_APPROVAL safety.
     """
     from apps.channels.models import VideoDraft
-    from apps.research.models import ScriptVersion
+    from apps.media_engine.models import MediaAsset
     from apps.media_engine.audio.factory import get_audio_engine
     from apps.media_engine.visuals.scene_visualizer import generate_scene_card
     from apps.media_engine.visuals.thumbnail_generator import generate_thumbnail
@@ -162,7 +231,6 @@ def assemble_draft_video(
     if not draft:
         raise ValueError(f"Draft {draft_id} not found.")
 
-    # Block rendering of failed or rejected scripts
     if draft.status in ('QUALITY_FAILED', 'NEEDS_REVISION', 'REJECTED', 'GENERATING'):
         raise ValueError(f"Video rendering blocked: Draft status is '{draft.status}'. Script must pass quality review first.")
 
@@ -176,7 +244,7 @@ def assemble_draft_video(
     scenes_data = script_ver.scene_breakdown if script_ver and script_ver.scene_breakdown else [
         {
             'scene_number': 1,
-            'visual_cue': f"Title slate: {draft.title}",
+            'visual_cue': f"Topic illustration for {draft.title}",
             'audio_narration': draft.script or draft.title,
             'duration_sec': 8.0,
         }
@@ -184,64 +252,108 @@ def assemble_draft_video(
 
     lang = script_ver.language if script_ver else 'en'
     format_type = script_ver.format if script_ver else 'LONG_FORM'
+    width, height = (1080, 1920) if format_type.upper() == 'SHORTS' else (1280, 720)
     audio_engine = get_audio_engine(language=lang, force_offline=force_offline_audio)
 
-    rendered_scenes = []
+    rendered_scenes: List[Dict[str, Any]] = []
+    visual_assets_report: List[Dict[str, Any]] = []
+    used_urls: Set[str] = set()
+
     for idx, sc in enumerate(scenes_data):
         sc_num = sc.get('scene_number', idx + 1)
-        cue = sc.get('visual_cue', f'Scene {sc_num}')
+        cue = sc.get('visual_generation_prompt') or sc.get('visual_cue') or draft.title
         raw_narration = sc.get('audio_narration') or sc.get('narration') or draft.title
         narration = strip_production_directions(raw_narration) or draft.title
         dur = float(sc.get('duration_sec') or sc.get('estimated_duration_sec') or 6.0)
 
-        # 1. Synthesize Audio
         audio_path = os.path.join(output_dir, f"audio_scene_{sc_num:02d}.mp3")
         audio_res = audio_engine.synthesize(text=narration, output_path=audio_path)
-        actual_duration = audio_res.get('duration_sec', dur)
+        actual_duration = float(audio_res.get('duration_sec', dur))
 
-        # 2. Render Visual Slide Card (honest static storyboard cards)
         img_path = os.path.join(output_dir, f"visual_scene_{sc_num:02d}.png")
-        generate_scene_card(
+        vis_res = generate_scene_card(
             scene_number=sc_num,
             total_scenes=len(scenes_data),
             visual_cue=cue,
             audio_narration=narration,
             duration_sec=actual_duration,
             output_path=img_path,
-            format_type=format_type
+            format_type=format_type,
+            topic_title=draft.title,
+            used_urls=used_urls,
+            force_offline=force_offline_visuals,
         )
 
         rendered_scenes.append({
-            'image_path': img_path,
+            'image_path': vis_res['file_path'],
+            'artwork_path': vis_res['artwork_path'],
+            'overlay_path': vis_res['overlay_path'],
             'audio_path': audio_res['file_path'],
             'duration_sec': actual_duration,
+            'asset_metadata': vis_res.get('asset_metadata', {}),
+        })
+        visual_assets_report.append({
+            'scene_number': sc_num,
+            'badge_title': vis_res.get('badge_title', ''),
+            'composed_frame_path': vis_res['file_path'],
+            'artwork_path': vis_res['artwork_path'],
+            **vis_res.get('asset_metadata', {}),
         })
 
-    # 3. Assemble Final Video Cut via FFmpeg
-    final_video_path = os.path.join(output_dir, f"{draft.id}_final_cut.mp4")
-    assembly_res = assemble_video_from_scenes(rendered_scenes, final_video_path)
+    # Pre-render validation gate
+    validate_scene_visuals(rendered_scenes)
 
-    # 4. Generate Thumbnail
+    final_name = output_filename or f"{draft.id}_final_cut.mp4"
+    final_video_path = os.path.join(output_dir, final_name)
+    assembly_res = assemble_video_from_scenes(
+        rendered_scenes,
+        final_video_path,
+        width=width,
+        height=height,
+        enable_motion=enable_motion,
+    )
+
     thumb_path = os.path.join(output_dir, f"{draft.id}_thumbnail.png")
     generate_thumbnail(
         title=draft.title,
         output_path=thumb_path,
         format_type=format_type,
-        channel_name=draft.channel.title if draft.channel else "TubePilot Studio"
+        channel_name=draft.channel.title if draft.channel else "TubePilot Studio",
     )
 
     script_est_sec = int(script_ver.estimated_duration_sec) if script_ver and script_ver.estimated_duration_sec else int(round(assembly_res['duration_sec']))
     dur_diff = abs(assembly_res['duration_sec'] - script_est_sec)
     aligned = dur_diff <= max(script_est_sec * 0.6, 15.0)
 
-    # 5. Bind Video File & Hash to Draft Model (Preserve strict Human-in-the-Loop PENDING_APPROVAL)
-    draft.video_file_path = final_video_path
-    draft.video_file_hash = assembly_res['sha256_hash']
-    if script_ver:
-        draft.approved_script_version = script_ver.version_number
-    if draft.status != 'APPROVED':
-        draft.status = 'PENDING_APPROVAL' # Strict Human-in-the-Loop policy
-    draft.save()
+    has_wikimedia = any(v.get('asset_mode') == 'WIKIMEDIA_COMMONS' for v in visual_assets_report)
+    all_wikimedia = bool(visual_assets_report) and all(v.get('asset_mode') == 'WIKIMEDIA_COMMONS' for v in visual_assets_report)
+    if all_wikimedia and enable_motion:
+        renderer_mode = 'WIKIMEDIA_KEN_BURNS_COMPOSITION'
+    elif has_wikimedia:
+        renderer_mode = 'MIXED_ARTWORK_MOTION_COMPOSITION' if enable_motion else 'MIXED_ARTWORK_SLIDESHOW'
+    else:
+        renderer_mode = 'PROCEDURAL_ILLUSTRATION_MOTION' if enable_motion else 'PROCEDURAL_ILLUSTRATION_SLIDESHOW'
+
+    if not preview_only:
+        for idx, va in enumerate(visual_assets_report, start=1):
+            MediaAsset.objects.create(
+                organization=draft.organization,
+                draft=draft,
+                asset_type='SCENE_SLIDE',
+                title=f"Scene {idx}: {va.get('badge_title') or draft.title}"[:255],
+                file_path=va['composed_frame_path'],
+                resolution=f"{width}x{height}",
+                mime_type='image/png',
+                source_metadata=va,
+            )
+
+        draft.video_file_path = final_video_path
+        draft.video_file_hash = assembly_res['sha256_hash']
+        if script_ver:
+            draft.approved_script_version = script_ver.version_number
+        if draft.status != 'APPROVED':
+            draft.status = 'PENDING_APPROVAL'
+        draft.save()
 
     return {
         'draft_id': str(draft.id),
@@ -251,12 +363,12 @@ def assemble_draft_video(
         'duration_sec': assembly_res['duration_sec'],
         'thumbnail_path': thumb_path,
         'scenes_count': len(rendered_scenes),
-        'renderer_mode': 'STATIC_STORYBOARD_SLIDESHOW',
-        'is_motion_video': False,
+        'renderer_mode': renderer_mode,
+        'is_motion_video': bool(enable_motion),
+        'visual_assets': visual_assets_report,
         'duration_alignment': {
             'script_estimated_sec': script_est_sec,
             'rendered_duration_sec': assembly_res['duration_sec'],
             'aligned': aligned,
         },
     }
-

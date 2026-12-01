@@ -30,6 +30,7 @@ class MediaAsset(BaseTenantModel):
     file_size_bytes = models.BigIntegerField(default=0)
     resolution = models.CharField(max_length=32, blank=True, default='')
     mime_type = models.CharField(max_length=64, blank=True, default='')
+    source_metadata = models.JSONField(default=dict, blank=True)
 
     class Meta:
         verbose_name = 'Media Asset'
