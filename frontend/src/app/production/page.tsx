@@ -61,6 +61,7 @@ export default function ProductionPage() {
   const [visualPreview, setVisualPreview] = useState<any>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewElapsedSec, setPreviewElapsedSec] = useState(0);
+  const [previewProgress, setPreviewProgress] = useState<{ percent: number; step: string } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewTimestamp, setPreviewTimestamp] = useState<number>(0);
   const [sceneActionLoading, setSceneActionLoading] = useState<number | null>(null);
@@ -182,6 +183,32 @@ export default function ProductionPage() {
     }
   };
 
+  const formatPreviewStep = (step: string): string => {
+    const clean = (step || '').trim();
+    if (!clean || clean === 'queued' || clean === 'pending') {
+      return 'Queued in background visual intelligence worker...';
+    }
+    if (clean === 'starting') {
+      return 'Analyzing topic, categories, and scene narration...';
+    }
+    const sceneMatch = clean.match(/^(?:completed_)?scene_(\d+)_of_(\d+)$/);
+    if (sceneMatch) {
+      const donePrefix = clean.startsWith('completed_') ? 'Verified visuals for' : 'Selecting & ranking visuals for';
+      return `${donePrefix} Scene ${sceneMatch[1]} of ${sceneMatch[2]}...`;
+    }
+    const prepMatch = clean.match(/^preparing_scenes_(\d+)$/);
+    if (prepMatch) {
+      return `Preparing visual queries across ${prepMatch[1]} scenes...`;
+    }
+    if (clean === 'composing_contact_sheet') {
+      return 'Validating quality gates and composing contact sheet...';
+    }
+    if (clean === 'completed') {
+      return 'Finalizing preview report...';
+    }
+    return `Processing (${clean.replace(/_/g, ' ')})...`;
+  };
+
   const handlePreviewVisuals = async () => {
     if (!selectedDraftId || previewInFlightRef.current) return;
     const controller = new AbortController();
@@ -190,10 +217,22 @@ export default function ProductionPage() {
 
     try {
       setPreviewLoading(true);
+      setPreviewProgress({ percent: 0, step: 'queued' });
       setPreviewError(null);
       setRenderMessage(null);
       setVisualsAccepted(false);
-      const res = await previewDraftVisuals({ draft_id: selectedDraftId }, controller.signal);
+      const res = await previewDraftVisuals(
+        { draft_id: selectedDraftId, async_execution: true },
+        controller.signal,
+        (info) => {
+          if (isMountedRef.current) {
+            setPreviewProgress({
+              percent: info.progress_percent,
+              step: info.step,
+            });
+          }
+        }
+      );
       if (!isMountedRef.current) return;
       setVisualPreview(res);
       setPreviewTimestamp(Date.now());
@@ -209,6 +248,7 @@ export default function ProductionPage() {
       }
       if (isMountedRef.current) {
         setPreviewLoading(false);
+        setPreviewProgress(null);
       }
     }
   };
@@ -519,20 +559,28 @@ export default function ProductionPage() {
                   </div>
 
                   {previewLoading && (
-                    <div className="p-3.5 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <RefreshCw className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
-                        <span>
-                          Selecting and scoring permissive scene visuals, verifying pixel quality, and composing contact sheet... ({previewElapsedSec}s elapsed)
-                        </span>
+                    <div className="p-3.5 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 text-xs space-y-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <RefreshCw className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
+                          <span>
+                            {formatPreviewStep(previewProgress?.step || 'queued')} ({previewProgress?.percent ?? 0}% • {previewElapsedSec}s elapsed)
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleCancelPreview}
+                          className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] shrink-0"
+                        >
+                          Cancel Preview
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleCancelPreview}
-                        className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] shrink-0"
-                      >
-                        Cancel Preview
-                      </button>
+                      <div className="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-cyan-400 transition-all duration-300"
+                          style={{ width: `${Math.min(100, Math.max(4, previewProgress?.percent ?? 4))}%` }}
+                        />
+                      </div>
                     </div>
                   )}
 

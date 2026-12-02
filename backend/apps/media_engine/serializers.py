@@ -43,6 +43,7 @@ class RenderVideoRequestSerializer(serializers.Serializer):
 
 class PreviewVisualsRequestSerializer(serializers.Serializer):
     draft_id = serializers.UUIDField()
+    async_execution = serializers.BooleanField(default=False)
     force_offline_visuals = serializers.BooleanField(default=False)
 
 

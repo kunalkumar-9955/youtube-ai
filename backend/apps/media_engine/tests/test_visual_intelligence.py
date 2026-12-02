@@ -333,3 +333,79 @@ class TestVisualPreviewAndSceneReplaceWorkflow:
         # Security: /api/v1/media/files/ must block path traversal outside media/
         bad_file = self.client.get(reverse('media_preview_file'), {'path': r'E:\Youtube AI\backend\.env'})
         assert bad_file.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_async_visual_preview_task_progress_dedup_and_status_polling(self):
+        """
+        Regression test: async preview dispatches a tracked task, prevents duplicate concurrent
+        submissions for the same draft, reports COMPLETED via status polling, and preserves
+        PENDING_APPROVAL, script narration, and existing rendered MP4 fields.
+        """
+        from apps.core.models import TaskExecution
+        from apps.media_engine.tasks import preview_draft_visuals_task
+
+        orig_full_text = self.sv.full_script_text
+        orig_word_count = self.sv.word_count
+        self.draft.video_file_path = r'E:\Youtube AI\media\existing_cut.mp4'
+        self.draft.video_file_hash = 'abc123existinghash'
+        self.draft.save(update_fields=['video_file_path', 'video_file_hash'])
+
+        with patch('apps.media_engine.tasks.preview_draft_visuals_task.apply_async') as mock_apply:
+            first_res = self.client.post(
+                reverse('media_visuals_preview'),
+                {'draft_id': str(self.draft.id), 'async_execution': True, 'force_offline_visuals': True},
+                format='json',
+            )
+            assert first_res.status_code == status.HTTP_202_ACCEPTED
+            first_data = first_res.json()
+            task_id = first_data['task_id']
+            assert first_data['status'] == 'queued'
+            assert mock_apply.call_count == 1
+
+            # Duplicate click / submission while active returns same task_id instead of re-queueing
+            dup_res = self.client.post(
+                reverse('media_visuals_preview'),
+                {'draft_id': str(self.draft.id), 'async_execution': True, 'force_offline_visuals': True},
+                format='json',
+            )
+            assert dup_res.status_code == status.HTTP_202_ACCEPTED
+            dup_data = dup_res.json()
+            assert dup_data['task_id'] == task_id
+            assert dup_data.get('duplicate_prevented') is True
+            assert mock_apply.call_count == 1
+
+        # Poll initial queued status
+        poll_queued = self.client.get(reverse('media_visuals_preview_status', args=[task_id]))
+        assert poll_queued.status_code == status.HTTP_200_OK
+        assert poll_queued.json()['status'] == 'PENDING'
+        assert poll_queued.json()['result'] is None
+
+        # Execute Celery task logic synchronously against registered task_id
+        preview_draft_visuals_task.request.id = task_id
+        try:
+            task_result = preview_draft_visuals_task(draft_id=str(self.draft.id), force_offline_visuals=True)
+        finally:
+            preview_draft_visuals_task.request.id = None
+
+        assert task_result['visual_quality_report']['overall_passed'] is True
+        assert os.path.exists(task_result['contact_sheet_path'])
+
+        poll_done = self.client.get(reverse('media_visuals_preview_status', args=[task_id]))
+        assert poll_done.status_code == status.HTTP_200_OK
+        done_data = poll_done.json()
+        assert done_data['status'] == 'COMPLETED'
+        assert done_data['progress_percent'] == 100
+        assert done_data['result']['contact_sheet_path'] == task_result['contact_sheet_path']
+        assert len(done_data['result']['visual_assets']) == 2
+
+        task_row = TaskExecution.objects.get(task_id=task_id)
+        assert task_row.task_type == 'VISUAL_PREVIEW'
+        assert task_row.status == 'COMPLETED'
+
+        self.draft.refresh_from_db()
+        self.sv.refresh_from_db()
+        assert self.draft.status == 'PENDING_APPROVAL'
+        assert self.draft.approved_by is None
+        assert self.draft.video_file_path == r'E:\Youtube AI\media\existing_cut.mp4'
+        assert self.draft.video_file_hash == 'abc123existinghash'
+        assert self.sv.full_script_text == orig_full_text
+        assert self.sv.word_count == orig_word_count

@@ -81,3 +81,55 @@ def render_video_draft_task(self, draft_id: str, force_offline_audio: bool = Fal
         logger.error("Video synthesis failed for draft %s: %s", draft_id, exc)
         TaskLifecycleManager.fail_task(task_id, exc)
         raise exc
+
+
+@shared_task(bind=True)
+def preview_draft_visuals_task(self, draft_id: str, force_offline_visuals: bool = False):
+    """
+    Asynchronous Celery task executing universal scene visual selection, scoring,
+    and contact sheet generation with per-scene progress updates.
+    Never alters draft approval status, scripts, or existing rendered video files.
+    """
+    task_id = self.request.id or f"visual-preview-{draft_id}"
+    logger.info("Executing visual preview task %s for draft %s (offline=%s)", task_id, draft_id, force_offline_visuals)
+
+    from apps.channels.models import VideoDraft
+    from apps.media_engine.video.ffmpeg_assembler import preview_draft_visuals
+
+    draft = VideoDraft.objects.filter(id=draft_id).first()
+    if not draft:
+        exc = ValueError(f"Draft '{draft_id}' not found.")
+        TaskLifecycleManager.register_task(task_id, 'VISUAL_PREVIEW', metadata={'draft_id': draft_id})
+        TaskLifecycleManager.fail_task(task_id, exc, is_retryable=False)
+        raise exc
+
+    TaskLifecycleManager.register_task(
+        task_id,
+        'VISUAL_PREVIEW',
+        organization_id=str(draft.organization.id),
+        metadata={'draft_id': draft_id, 'step': 'starting'},
+    )
+    TaskLifecycleManager.start_task(task_id)
+
+    def _on_progress(percent: int, step: str) -> None:
+        TaskLifecycleManager.update_progress(task_id, percent, {'step': step, 'draft_id': draft_id})
+
+    try:
+        res = preview_draft_visuals(
+            draft_id=draft_id,
+            force_offline_visuals=force_offline_visuals,
+            progress_callback=_on_progress,
+        )
+        TaskLifecycleManager.complete_task(task_id, {
+            'step': 'completed',
+            'draft_id': draft_id,
+            'scene_count': len(res.get('visual_assets', [])),
+            'average_score': (res.get('visual_quality_report') or {}).get('average_score'),
+            'preview_result': res,
+        })
+        logger.info("Visual preview task %s completed for draft %s", task_id, draft_id)
+        return res
+    except Exception as exc:
+        logger.error("Visual preview task %s failed for draft %s: %s", task_id, draft_id, exc)
+        TaskLifecycleManager.fail_task(task_id, exc, metadata={'step': 'failed', 'draft_id': draft_id})
+        raise exc

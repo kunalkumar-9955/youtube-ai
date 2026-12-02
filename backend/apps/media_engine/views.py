@@ -192,6 +192,7 @@ class PreviewDraftVisualsView(APIView):
     """
     Runs universal visual intelligence across all scenes of a draft, builds a contact sheet,
     and returns a structured visual quality report BEFORE final MP4 rendering.
+    Supports both synchronous execution (HTTP 200) and long-running background task execution (HTTP 202 + polling).
     """
     permission_classes = [AllowAny]
 
@@ -199,14 +200,135 @@ class PreviewDraftVisualsView(APIView):
         serializer = PreviewVisualsRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        draft_id = str(data['draft_id'])
+        force_offline = data.get('force_offline_visuals', False)
+        is_async = data.get('async_execution', False)
+
+        from apps.channels.models import VideoDraft
+        draft = VideoDraft.objects.filter(id=draft_id).first()
+        if not draft:
+            return Response({'error': f"Draft {draft_id} not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if is_async:
+            from datetime import timedelta
+            from django.utils import timezone
+            from apps.core.models import TaskExecution
+            from apps.core.services.task_lifecycle import TaskLifecycleManager
+            from apps.media_engine.tasks import preview_draft_visuals_task
+
+            recent_active = TaskExecution.objects.filter(
+                task_type='VISUAL_PREVIEW',
+                status__in=['PENDING', 'QUEUED', 'RUNNING', 'RETRYING'],
+                created_at__gte=timezone.now() - timedelta(minutes=10),
+            ).order_by('-created_at')
+            for active in recent_active:
+                if (active.metadata or {}).get('draft_id') == draft_id:
+                    return Response({
+                        'status': active.status.lower(),
+                        'duplicate_prevented': True,
+                        'task_id': active.task_id,
+                        'draft_id': draft_id,
+                        'progress_percent': active.progress_percent,
+                        'step': (active.metadata or {}).get('step', 'running'),
+                    }, status=status.HTTP_202_ACCEPTED)
+
+            task_id = str(uuid.uuid4())
+            TaskLifecycleManager.register_task(
+                task_id,
+                'VISUAL_PREVIEW',
+                organization_id=str(draft.organization.id),
+                metadata={'draft_id': draft_id, 'step': 'queued'},
+            )
+            try:
+                preview_draft_visuals_task.apply_async(
+                    args=[draft_id],
+                    kwargs={'force_offline_visuals': force_offline},
+                    task_id=task_id,
+                )
+            except Exception as dispatch_err:
+                TaskLifecycleManager.fail_task(task_id, dispatch_err, is_retryable=True, metadata={'step': 'dispatch_failed', 'draft_id': draft_id})
+                return Response(
+                    {'error': f'Failed to queue background visual preview task: {dispatch_err}'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            return Response({
+                'status': 'queued',
+                'task_id': task_id,
+                'draft_id': draft_id,
+                'progress_percent': 0,
+                'step': 'queued',
+            }, status=status.HTTP_202_ACCEPTED)
+
         try:
             res = preview_draft_visuals(
-                draft_id=str(data['draft_id']),
-                force_offline_visuals=data.get('force_offline_visuals', False),
+                draft_id=draft_id,
+                force_offline_visuals=force_offline,
             )
             return Response(res, status=status.HTTP_200_OK)
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class PreviewVisualsTaskStatusView(APIView):
+    """
+    Polls execution status, per-scene progress, error details, and final preview payload
+    for an asynchronous visual intelligence preview task.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request, task_id: str, *args, **kwargs):
+        from apps.core.models import TaskExecution
+
+        task = TaskExecution.objects.filter(task_id=task_id).first()
+        if task:
+            meta = task.metadata or {}
+            payload = {
+                'task_id': task.task_id,
+                'status': task.status,
+                'progress_percent': task.progress_percent,
+                'step': meta.get('step', task.status.lower()),
+                'draft_id': meta.get('draft_id'),
+                'error': task.error_summary or None,
+                'result': meta.get('preview_result') if task.status == 'COMPLETED' else None,
+            }
+            return Response(payload, status=status.HTTP_200_OK)
+
+        # Fallback to Celery backend state if DB row was not yet visible
+        try:
+            from celery.result import AsyncResult
+            async_res = AsyncResult(task_id)
+            state = async_res.state
+            if state == 'SUCCESS' and isinstance(async_res.result, dict):
+                return Response({
+                    'task_id': task_id,
+                    'status': 'COMPLETED',
+                    'progress_percent': 100,
+                    'step': 'completed',
+                    'result': async_res.result,
+                    'error': None,
+                }, status=status.HTTP_200_OK)
+            if state == 'FAILURE':
+                return Response({
+                    'task_id': task_id,
+                    'status': 'FAILED',
+                    'progress_percent': 0,
+                    'step': 'failed',
+                    'error': str(async_res.result),
+                    'result': None,
+                }, status=status.HTTP_200_OK)
+            if state in ('PENDING', 'STARTED', 'RETRY'):
+                return Response({
+                    'task_id': task_id,
+                    'status': 'RUNNING' if state == 'STARTED' else 'QUEUED',
+                    'progress_percent': 0,
+                    'step': state.lower(),
+                    'error': None,
+                    'result': None,
+                }, status=status.HTTP_200_OK)
+        except Exception:
+            pass
+
+        return Response({'error': f"Preview task '{task_id}' not found."}, status=status.HTTP_404_NOT_FOUND)
 
 
 class SceneVisualActionView(APIView):

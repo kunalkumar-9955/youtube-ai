@@ -3,7 +3,7 @@ import logging
 import math
 import os
 import subprocess
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 import imageio_ffmpeg
 
 from apps.media_engine.visuals.asset_resolver import (
@@ -422,6 +422,7 @@ def preview_draft_visuals(
     draft_id: str,
     output_dir: Optional[str] = None,
     force_offline_visuals: bool = False,
+    progress_callback: Optional[Callable[[int, str], None]] = None,
 ) -> Dict[str, Any]:
     """
     Runs topic & scene visual intelligence, selects best ranked images across all scenes,
@@ -457,8 +458,15 @@ def preview_draft_visuals(
     rendered_scenes: List[Dict[str, Any]] = []
     visual_assets_report: List[Dict[str, Any]] = []
 
+    total_scenes = max(len(scenes_data), 1)
+    if progress_callback:
+        progress_callback(5, f"preparing_scenes_{total_scenes}")
+
     for idx, sc in enumerate(scenes_data):
         sc_num = int(sc.get('scene_number', idx + 1))
+        if progress_callback:
+            pct = min(85, max(8, int(10 + (idx / total_scenes) * 75)))
+            progress_callback(pct, f"scene_{sc_num}_of_{total_scenes}")
         cue = sc.get('visual_generation_prompt') or sc.get('visual_cue') or draft.title
         raw_narration = sc.get('audio_narration') or sc.get('narration') or draft.title
         narration = strip_production_directions(raw_narration) or draft.title
@@ -496,11 +504,16 @@ def preview_draft_visuals(
             'artwork_path': vis_res['artwork_path'],
             **meta,
         })
+        if progress_callback:
+            pct_done = min(88, int(10 + ((idx + 1) / total_scenes) * 75))
+            progress_callback(pct_done, f"completed_scene_{sc_num}_of_{total_scenes}")
 
     if script_ver and script_ver.scene_breakdown:
         script_ver.scene_breakdown = scenes_data
         script_ver.save(update_fields=['scene_breakdown', 'updated_at'])
 
+    if progress_callback:
+        progress_callback(92, 'composing_contact_sheet')
     report = validate_scene_visuals(rendered_scenes, topic_title=draft.title)
     contact_sheet_path = os.path.join(output_dir, f"{draft.id}_contact_sheet.png")
     create_contact_sheet(

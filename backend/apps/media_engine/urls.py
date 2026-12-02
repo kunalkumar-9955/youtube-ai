@@ -6,6 +6,7 @@ from .views import (
     GenerateThumbnailView,
     RenderVideoView,
     PreviewDraftVisualsView,
+    PreviewVisualsTaskStatusView,
     SceneVisualActionView,
     MediaPreviewFileView,
 )
@@ -17,6 +18,7 @@ urlpatterns = [
     path('thumbnails/generate/', GenerateThumbnailView.as_view(), name='media_thumbnail_generate'),
     path('videos/render/', RenderVideoView.as_view(), name='media_video_render'),
     path('visuals/preview/', PreviewDraftVisualsView.as_view(), name='media_visuals_preview'),
+    path('visuals/preview/<str:task_id>/status/', PreviewVisualsTaskStatusView.as_view(), name='media_visuals_preview_status'),
     path('visuals/scene-action/', SceneVisualActionView.as_view(), name='media_visuals_scene_action'),
     path('files/', MediaPreviewFileView.as_view(), name='media_preview_file'),
 ]

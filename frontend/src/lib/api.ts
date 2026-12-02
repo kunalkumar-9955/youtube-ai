@@ -55,11 +55,15 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeout 
       const secs = Math.round(timeout / 1000);
       throw new Error(`Request timed out after ${secs}s. Long-running asset retrieval/rendering exceeded wait window.`);
     }
-    if (err?.name === 'AbortError' || controller.signal.aborted) {
+    if (err?.name === 'AbortError' || err?.name === 'TimeoutError' || controller.signal.aborted || String(err?.message || '').toLowerCase().includes('aborted')) {
+      if (timedOut) {
+        const secs = Math.round(timeout / 1000);
+        throw new Error(`Request timed out after ${secs}s. Long-running asset retrieval/rendering exceeded wait window.`);
+      }
       const reason = (controller.signal as any).reason;
-      const reasonText = typeof reason === 'string'
+      const reasonText = typeof reason === 'string' && reason.trim()
         ? reason
-        : reason instanceof Error
+        : reason instanceof Error && reason.message && !reason.message.includes('without reason')
           ? reason.message
           : (err?.message && !String(err.message).includes('without reason'))
             ? err.message
@@ -208,7 +212,7 @@ export async function getResearchTopics(): Promise<ResearchTopic[]> {
 export async function getContentIdeas(topicId?: string): Promise<ContentIdea[]> {
   try {
     const url = topicId ? `${API_BASE}/research/ideas/?topic=${topicId}` : `${API_BASE}/research/ideas/`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -220,7 +224,7 @@ export async function getContentIdeas(topicId?: string): Promise<ContentIdea[]> 
 export async function getScriptVersions(draftId?: string): Promise<ScriptVersion[]> {
   try {
     const url = draftId ? `${API_BASE}/research/scripts/?draft=${draftId}` : `${API_BASE}/research/scripts/`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -232,7 +236,7 @@ export async function getScriptVersions(draftId?: string): Promise<ScriptVersion
 export async function getVideoDrafts(channelId?: string, throwOnError = false): Promise<VideoDraft[]> {
   try {
     const url = channelId ? `${API_BASE}/channels/videos/?channel=${channelId}` : `${API_BASE}/channels/videos/`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) {
       if (throwOnError) {
         const errData = await res.json().catch(() => ({}));
@@ -321,7 +325,7 @@ export async function reviewVideoDraft(id: string, action: 'approve' | 'reject',
 
 export async function getMediaEngineStatus(): Promise<any> {
   try {
-    const res = await fetchWithTimeout(`${API_BASE}/media/status/`, { cache: 'no-store' });
+    const res = await fetchWithTimeout(`${API_BASE}/media/status/`, { cache: 'no-store' }, 15000);
     if (!res.ok) throw new Error(`Media status returned ${res.status}`);
     return await res.json();
   } catch {
@@ -441,21 +445,147 @@ export function getMediaPreviewUrl(filePath: string): string {
   return `${API_BASE}/media/files/?path=${encodeURIComponent(filePath)}`;
 }
 
-export async function previewDraftVisuals(params: {
-  draft_id: string;
-  force_offline_visuals?: boolean;
-}, signal?: AbortSignal): Promise<any> {
+function resolveAbortReason(signal?: AbortSignal, fallback = 'Request was cancelled.'): string {
+  const reason = (signal as any)?.reason;
+  if (typeof reason === 'string' && reason.trim() && !reason.includes('without reason')) {
+    return reason;
+  }
+  if (reason instanceof Error && reason.message && !reason.message.includes('without reason')) {
+    return reason.message;
+  }
+  return fallback;
+}
+
+function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error(resolveAbortReason(signal, 'Visual preview cancelled before next poll.')));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error(resolveAbortReason(signal, 'Visual preview cancelled by user.')));
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+export async function getPreviewVisualsTaskStatus(taskId: string, signal?: AbortSignal): Promise<{
+  task_id: string;
+  status: string;
+  progress_percent: number;
+  step: string;
+  draft_id?: string | null;
+  error?: string | null;
+  result?: any;
+}> {
+  const res = await fetchWithTimeout(`${API_BASE}/media/visuals/preview/${encodeURIComponent(taskId)}/status/`, {
+    cache: 'no-store',
+    signal,
+  }, 15000);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || err.error || `Failed to query visual preview task status (HTTP ${res.status})`);
+  }
+  return await res.json();
+}
+
+export async function previewDraftVisuals(
+  params: {
+    draft_id: string;
+    force_offline_visuals?: boolean;
+    async_execution?: boolean;
+  },
+  signal?: AbortSignal,
+  onProgress?: (info: { progress_percent: number; step: string; status: string }) => void
+): Promise<any> {
+  if (signal?.aborted) {
+    throw new Error(resolveAbortReason(signal, 'Visual preview cancelled before dispatch.'));
+  }
+
+  const useAsync = params.async_execution ?? true;
   const res = await fetchWithTimeout(`${API_BASE}/media/visuals/preview/`, {
     method: 'POST',
-    body: JSON.stringify(params),
+    body: JSON.stringify({
+      draft_id: params.draft_id,
+      force_offline_visuals: Boolean(params.force_offline_visuals),
+      async_execution: useAsync,
+    }),
     signal,
-  }, 300000);
+  }, useAsync ? 30000 : 300000);
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || err.error || 'Visual preview generation failed');
   }
-  return await res.json();
+
+  const initial = await res.json();
+  if (initial.contact_sheet_path || (Array.isArray(initial.visual_assets) && !initial.task_id)) {
+    onProgress?.({ progress_percent: 100, step: 'completed', status: 'COMPLETED' });
+    return initial;
+  }
+
+  const taskId: string | undefined = initial.task_id;
+  if (!taskId) {
+    throw new Error('Visual preview service returned neither preview data nor a background task_id.');
+  }
+
+  onProgress?.({
+    progress_percent: Number(initial.progress_percent ?? 0),
+    step: initial.step || 'queued',
+    status: String(initial.status || 'QUEUED').toUpperCase(),
+  });
+
+  const maxWaitMs = 600000; // 10 minutes max polling window for large multi-scene drafts
+  const pollIntervalMs = 1200;
+  const startedAt = Date.now();
+  let consecutivePollErrors = 0;
+
+  while (Date.now() - startedAt < maxWaitMs) {
+    await waitWithAbort(pollIntervalMs, signal);
+
+    let statusData: Awaited<ReturnType<typeof getPreviewVisualsTaskStatus>>;
+    try {
+      statusData = await getPreviewVisualsTaskStatus(taskId, signal);
+      consecutivePollErrors = 0;
+    } catch (pollErr: any) {
+      if (signal?.aborted) {
+        throw new Error(resolveAbortReason(signal, 'Visual preview cancelled.'));
+      }
+      consecutivePollErrors += 1;
+      if (consecutivePollErrors >= 5) {
+        throw new Error(pollErr?.message || 'Lost connection while polling visual preview progress.');
+      }
+      continue;
+    }
+
+    onProgress?.({
+      progress_percent: Number(statusData.progress_percent ?? 0),
+      step: statusData.step || statusData.status.toLowerCase(),
+      status: statusData.status,
+    });
+
+    if (statusData.status === 'COMPLETED') {
+      if (!statusData.result) {
+        throw new Error('Visual preview task completed without result payload.');
+      }
+      return statusData.result;
+    }
+
+    if (['FAILED', 'CANCELLED', 'TIMEOUT'].includes(statusData.status)) {
+      throw new Error(statusData.error || `Visual preview task ended with status ${statusData.status}.`);
+    }
+  }
+
+  throw new Error('Visual preview polling timed out after 10 minutes while waiting for background worker.');
 }
 
 export async function updateSceneVisualAction(params: {
@@ -486,7 +616,7 @@ export async function getMediaAssets(draftId?: string, assetType?: string): Prom
     if (assetType) q.push(`type=${assetType}`);
     if (q.length > 0) url += `?${q.join('&')}`;
 
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -631,7 +761,7 @@ export async function getCalendarMonthView(year?: number, month?: number, tz = '
     let url = `${API_BASE}/publishing/calendar/month-view/?tz=${encodeURIComponent(tz)}`;
     if (year) url += `&year=${year}`;
     if (month) url += `&month=${month}`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     return await res.json();
   } catch {
@@ -759,7 +889,7 @@ export async function getCommunityComments(params?: {
     if (params?.search) q.push(`search=${encodeURIComponent(params.search)}`);
     if (q.length > 0) url += `?${q.join('&')}`;
 
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -835,7 +965,7 @@ export async function getAudienceDashboard(channelId?: string, days = 28): Promi
   try {
     let url = `${API_BASE}/audience/dashboard/?days=${days}`;
     if (channelId) url += `&channel_id=${channelId}`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -864,7 +994,7 @@ export async function getAutomationWorkflows(channelId?: string): Promise<any[]>
   try {
     let url = `${API_BASE}/automations/workflows/`;
     if (channelId) url += `?channel_id=${channelId}`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -897,7 +1027,7 @@ export async function getAutomationExecutions(workflowId?: string): Promise<any[
   try {
     let url = `${API_BASE}/automations/executions/`;
     if (workflowId) url += `?workflow_id=${workflowId}`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -930,7 +1060,7 @@ export async function getAgentExecutionLogs(agentType?: string): Promise<any[]> 
   try {
     let url = `${API_BASE}/agents/logs/`;
     if (agentType) url += `?agent_type=${agentType}`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -948,7 +1078,7 @@ export async function getNotifications(params?: { category?: string; unread?: bo
     if (params?.priority) q.push(`priority=${params.priority}`);
     if (q.length > 0) url += `?${q.join('&')}`;
 
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -1011,7 +1141,7 @@ export async function getTaskExecutions(params?: { status?: string; task_type?: 
     if (params?.is_stuck !== undefined) q.push(`is_stuck=${params.is_stuck}`);
     if (q.length > 0) url += `?${q.join('&')}`;
 
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -1050,7 +1180,7 @@ export async function getSystemIncidents(params?: { status?: string; severity?: 
     if (params?.category) q.push(`category=${params.category}`);
     if (q.length > 0) url += `?${q.join('&')}`;
 
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -1083,7 +1213,7 @@ export async function getChannelIntelligenceReport(channelId?: string, days: num
     const url = channelId 
       ? `${API_BASE}/intelligence/report/?channel_id=${channelId}&days=${days}`
       : `${API_BASE}/intelligence/report/?days=${days}`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -1106,7 +1236,7 @@ export async function getContentPerformanceAnalyses(channelId?: string): Promise
     const url = channelId 
       ? `${API_BASE}/intelligence/content-performance/?channel_id=${channelId}`
       : `${API_BASE}/intelligence/content-performance/`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -1120,7 +1250,7 @@ export async function getTopicOpportunities(channelId?: string): Promise<any[]> 
     const url = channelId 
       ? `${API_BASE}/intelligence/topics/?channel_id=${channelId}`
       : `${API_BASE}/intelligence/topics/`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -1152,7 +1282,7 @@ export async function getStrategyRecommendations(channelId?: string): Promise<an
     const url = channelId 
       ? `${API_BASE}/intelligence/strategy/?channel_id=${channelId}`
       : `${API_BASE}/intelligence/strategy/`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -1193,7 +1323,7 @@ export async function getOptimizationExperiments(channelId?: string): Promise<an
     const url = channelId 
       ? `${API_BASE}/intelligence/experiments/?channel_id=${channelId}`
       : `${API_BASE}/intelligence/experiments/`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -1225,7 +1355,7 @@ export async function getPublishingTimeAnalysis(channelId?: string): Promise<any
     const url = channelId 
       ? `${API_BASE}/intelligence/publishing-times/?channel_id=${channelId}`
       : `${API_BASE}/intelligence/publishing-times/`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -1238,7 +1368,7 @@ export async function getRecommendationOutcomes(channelId?: string): Promise<any
     const url = channelId 
       ? `${API_BASE}/intelligence/outcomes/?channel_id=${channelId}`
       : `${API_BASE}/intelligence/outcomes/`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : (data.results || []);
@@ -1285,7 +1415,7 @@ export async function getLearningWeights(channelId?: string): Promise<any> {
     const url = channelId 
       ? `${API_BASE}/intelligence/learning-weights/?channel_id=${channelId}`
       : `${API_BASE}/intelligence/learning-weights/`;
-    const res = await fetchWithTimeout(url, { cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 15000);
     if (!res.ok) return null;
     return await res.json();
   } catch {
