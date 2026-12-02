@@ -441,8 +441,9 @@ export async function renderDraftVideo(params: {
   return await res.json();
 }
 
-export function getMediaPreviewUrl(filePath: string): string {
-  return `${API_BASE}/media/files/?path=${encodeURIComponent(filePath)}`;
+export function getMediaPreviewUrl(filePath: string, versionTag?: string | number): string {
+  const suffix = versionTag !== undefined && versionTag !== '' ? `&v=${encodeURIComponent(String(versionTag))}` : '';
+  return `${API_BASE}/media/files/?path=${encodeURIComponent(filePath)}${suffix}`;
 }
 
 function resolveAbortReason(signal?: AbortSignal, fallback = 'Request was cancelled.'): string {
@@ -588,22 +589,93 @@ export async function previewDraftVisuals(
   throw new Error('Visual preview polling timed out after 10 minutes while waiting for background worker.');
 }
 
+export class VisualOperationApiError extends Error {
+  errorCode: string;
+  operationId?: string;
+  operationStatus?: string;
+  retryCount: number;
+  recoveryActions: string[];
+  manualActionHint?: string;
+
+  constructor(
+    message: string,
+    opts: {
+      errorCode?: string;
+      operationId?: string;
+      operationStatus?: string;
+      retryCount?: number;
+      recoveryActions?: string[];
+      manualActionHint?: string;
+    } = {}
+  ) {
+    super(message);
+    this.name = 'VisualOperationApiError';
+    this.errorCode = opts.errorCode || 'API_REQUEST_FAILURE';
+    this.operationId = opts.operationId;
+    this.operationStatus = opts.operationStatus;
+    this.retryCount = opts.retryCount ?? 0;
+    this.recoveryActions = opts.recoveryActions || [];
+    this.manualActionHint = opts.manualActionHint;
+  }
+}
+
+export async function getDraftVisualState(draftId: string, signal?: AbortSignal): Promise<any> {
+  const res = await fetchWithTimeout(`${API_BASE}/media/visuals/state/?draft_id=${encodeURIComponent(draftId)}`, {
+    cache: 'no-store',
+    signal,
+  }, 15000);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || err.error || `Failed to load persisted visual state (HTTP ${res.status})`);
+  }
+  return await res.json();
+}
+
+export async function getVisualOperations(draftId: string, signal?: AbortSignal): Promise<any[]> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/media/visuals/operations/?draft=${encodeURIComponent(draftId)}`, {
+      cache: 'no-store',
+      signal,
+    }, 15000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : (data.results || []);
+  } catch {
+    return [];
+  }
+}
+
+export async function verifyMediaImageFetchable(url: string, signal?: AbortSignal): Promise<boolean> {
+  const res = await fetchWithTimeout(url, { method: 'GET', cache: 'no-store', signal }, 15000);
+  if (!res.ok) return false;
+  const blob = await res.blob();
+  return blob.size > 1000;
+}
+
 export async function updateSceneVisualAction(params: {
   draft_id: string;
   action: 'regenerate' | 'replace' | 'accept_all';
   scene_number?: number;
   custom_query?: string;
   force_offline_visuals?: boolean;
+  idempotency_key?: string;
 }, signal?: AbortSignal): Promise<any> {
   const res = await fetchWithTimeout(`${API_BASE}/media/visuals/scene-action/`, {
     method: 'POST',
     body: JSON.stringify(params),
     signal,
-  }, 120000);
+  }, 180000);
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || err.error || 'Scene visual update failed');
+    throw new VisualOperationApiError(err.detail || err.error || 'Scene visual update failed', {
+      errorCode: err.error_code,
+      operationId: err.operation_id,
+      operationStatus: err.operation_status,
+      retryCount: err.retry_count,
+      recoveryActions: err.recovery_actions,
+      manualActionHint: err.manual_action_hint,
+    });
   }
   return await res.json();
 }

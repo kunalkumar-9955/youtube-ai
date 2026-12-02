@@ -489,7 +489,8 @@ def preview_draft_visuals(
             custom_query=custom_q,
             category=detected_category,
         )
-        meta = vis_res.get('asset_metadata', {})
+        meta = dict(vis_res.get('asset_metadata', {}) or {})
+        meta.setdefault('asset_version', 1)
         sc['selected_visual_asset'] = meta
         rendered_scenes.append({
             'scene_number': sc_num,
@@ -502,6 +503,7 @@ def preview_draft_visuals(
             'badge_title': vis_res.get('badge_title', ''),
             'composed_frame_path': vis_res['file_path'],
             'artwork_path': vis_res['artwork_path'],
+            'custom_visual_query': sc.get('custom_visual_query', ''),
             **meta,
         })
         if progress_callback:
@@ -522,23 +524,55 @@ def preview_draft_visuals(
         labels=[f"S{va['scene_number']}: {va.get('asset_mode', '')[:10]} ({int(round(va.get('selection_score', 0)))}pt)" for va in visual_assets_report],
         cols=4,
     )
+    cs_hash = calculate_file_sha256(contact_sheet_path)
+    from apps.media_engine.models import VisualOperation
+    from django.utils import timezone
+    prev_cs_ver = (
+        VisualOperation.objects.filter(draft=draft, status='COMPLETED')
+        .order_by('-contact_sheet_version', '-completed_at')
+        .values_list('contact_sheet_version', flat=True)
+        .first()
+    ) or 0
+    cs_version = int(prev_cs_ver) + 1
 
     MediaAsset.objects.create(
         organization=draft.organization,
         draft=draft,
         asset_type='SCENE_SLIDE',
-        title=f"Contact Sheet: {draft.title}"[:255],
+        title=f"Contact Sheet v{cs_version}: {draft.title}"[:255],
         file_path=contact_sheet_path,
+        file_hash=cs_hash,
         resolution=f"{width}x{height}",
         mime_type='image/png',
-        source_metadata={'is_contact_sheet': True, 'category': detected_category, 'average_score': report['average_score']},
+        source_metadata={
+            'is_contact_sheet': True,
+            'category': detected_category,
+            'average_score': report['average_score'],
+            'contact_sheet_hash': cs_hash,
+            'contact_sheet_version': cs_version,
+        },
+    )
+    op = VisualOperation.objects.create(
+        organization=draft.organization,
+        draft=draft,
+        action='preview',
+        status='COMPLETED',
+        quality_score=report['average_score'],
+        contact_sheet_hash=cs_hash,
+        contact_sheet_version=cs_version,
+        source_metadata={'scenes_count': len(visual_assets_report)},
+        completed_at=timezone.now(),
     )
 
     return {
+        'operation_id': str(op.id),
+        'operation_status': 'COMPLETED',
         'draft_id': str(draft.id),
         'status': draft.status,
         'category': detected_category,
         'contact_sheet_path': contact_sheet_path,
+        'contact_sheet_hash': cs_hash,
+        'contact_sheet_version': cs_version,
         'visual_quality_report': report,
         'visual_assets': visual_assets_report,
     }
@@ -551,140 +585,20 @@ def update_draft_scene_visual(
     custom_query: Optional[str] = None,
     output_dir: Optional[str] = None,
     force_offline_visuals: bool = False,
+    idempotency_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Allows operator to regenerate a single scene image (picking the next-best candidate),
-    replace it with a custom search query, or accept all current selections.
+    Delegates single-scene visual replacement, regeneration, or batch acceptance
+    to the atomic Universal Scene Replacement Service with rollback & audit diagnostics.
     """
-    from apps.channels.models import VideoDraft
-    from apps.media_engine.visuals.scene_visualizer import generate_scene_card
-    from apps.ai_engine.services.quality_gate import strip_production_directions
+    from apps.media_engine.services.visual_replacement_service import execute_scene_visual_operation
 
-    draft = VideoDraft.objects.filter(id=draft_id).first()
-    if not draft:
-        raise ValueError(f"Draft {draft_id} not found.")
-    script_ver = draft.script_versions.order_by('-version_number').first()
-    if not script_ver or not script_ver.scene_breakdown:
-        return preview_draft_visuals(draft_id, output_dir=output_dir, force_offline_visuals=force_offline_visuals)
-
-    scenes_data = list(script_ver.scene_breakdown)
-    format_type = script_ver.format or 'LONG_FORM'
-    output_dir = output_dir or _get_draft_media_dir(str(draft.id), 'preview')
-    os.makedirs(output_dir, exist_ok=True)
-    detected_category = classify_content_category(draft.title, draft.script)
-
-    if action == 'accept_all':
-        for sc in scenes_data:
-            sc['visual_accepted'] = True
-        script_ver.scene_breakdown = scenes_data
-        script_ver.save(update_fields=['scene_breakdown', 'updated_at'])
-        # Ensure contact sheet exists or refresh
-        existing_imgs = [os.path.join(output_dir, f"preview_scene_{int(sc.get('scene_number', idx + 1)):02d}.png") for idx, sc in enumerate(scenes_data)]
-        if not all(os.path.exists(p) for p in existing_imgs):
-            return preview_draft_visuals(draft_id, output_dir=output_dir, force_offline_visuals=force_offline_visuals)
-        contact_sheet_path = os.path.join(output_dir, f"{draft.id}_contact_sheet.png")
-        report = validate_scene_visuals(
-            [
-                {
-                    'scene_number': int(sc.get('scene_number', idx + 1)),
-                    'image_path': os.path.join(output_dir, f"preview_scene_{int(sc.get('scene_number', idx + 1)):02d}.png"),
-                    'asset_metadata': sc.get('selected_visual_asset') or {},
-                }
-                for idx, sc in enumerate(scenes_data)
-            ],
-            topic_title=draft.title,
-        )
-        return {
-            'draft_id': str(draft.id),
-            'status': draft.status,
-            'accepted': True,
-            'category': detected_category,
-            'contact_sheet_path': contact_sheet_path,
-            'visual_quality_report': report,
-        }
-
-    # For 'regenerate' or 'replace' on a single scene
-    if not scene_number:
-        raise ValueError("scene_number is required for regenerate/replace actions.")
-
-    used_urls: Set[str] = set()
-    used_hashes: Set[str] = set()
-    target_idx: Optional[int] = None
-    for idx, sc in enumerate(scenes_data):
-        snum = int(sc.get('scene_number', idx + 1))
-        cur_asset = sc.get('selected_visual_asset') or {}
-        if snum == scene_number:
-            target_idx = idx
-            # Exclude current URL so regenerate picks the next best alternative candidate
-            if action == 'regenerate' and cur_asset.get('source_url'):
-                used_urls.add(cur_asset['source_url'])
-                if cur_asset.get('download_url'):
-                    used_urls.add(cur_asset['download_url'])
-        else:
-            if cur_asset.get('source_url'):
-                used_urls.add(cur_asset['source_url'])
-            if cur_asset.get('perceptual_hash'):
-                used_hashes.add(cur_asset['perceptual_hash'])
-
-    if target_idx is None:
-        raise ValueError(f"Scene {scene_number} not found in draft {draft_id}.")
-
-    target_sc = scenes_data[target_idx]
-    cue = target_sc.get('visual_generation_prompt') or target_sc.get('visual_cue') or draft.title
-    raw_narration = target_sc.get('audio_narration') or target_sc.get('narration') or draft.title
-    narration = strip_production_directions(raw_narration) or draft.title
-    dur = float(target_sc.get('duration_sec') or target_sc.get('estimated_duration_sec') or 6.0)
-    if custom_query and custom_query.strip():
-        target_sc['custom_visual_query'] = custom_query.strip()
-
-    img_path = os.path.join(output_dir, f"preview_scene_{scene_number:02d}.png")
-    vis_res = generate_scene_card(
+    return execute_scene_visual_operation(
+        draft_id=draft_id,
+        action=action,
         scene_number=scene_number,
-        total_scenes=len(scenes_data),
-        visual_cue=cue,
-        audio_narration=narration,
-        duration_sec=dur,
-        output_path=img_path,
-        format_type=format_type,
-        topic_title=draft.title,
-        used_urls=used_urls,
-        used_hashes=used_hashes,
-        force_offline=force_offline_visuals,
-        custom_query=target_sc.get('custom_visual_query'),
-        category=detected_category,
+        custom_query=custom_query,
+        output_dir=output_dir,
+        force_offline_visuals=force_offline_visuals,
+        idempotency_key=idempotency_key,
     )
-    target_sc['selected_visual_asset'] = vis_res.get('asset_metadata', {})
-    target_sc['visual_accepted'] = False
-    scenes_data[target_idx] = target_sc
-    script_ver.scene_breakdown = scenes_data
-    script_ver.save(update_fields=['scene_breakdown', 'updated_at'])
-
-    # Rebuild contact sheet & report if all scene preview images exist
-    composed_paths = []
-    labels = []
-    rendered_for_report = []
-    visual_assets_report = []
-    for idx, sc in enumerate(scenes_data):
-        sn = int(sc.get('scene_number', idx + 1))
-        sp = os.path.join(output_dir, f"preview_scene_{sn:02d}.png")
-        if not os.path.exists(sp):
-            return preview_draft_visuals(draft_id, output_dir=output_dir, force_offline_visuals=force_offline_visuals)
-        meta = sc.get('selected_visual_asset') or {}
-        composed_paths.append(sp)
-        labels.append(f"S{sn}: {meta.get('asset_mode', '')[:10]} ({int(round(meta.get('selection_score', 0)))}pt)")
-        rendered_for_report.append({'scene_number': sn, 'image_path': sp, 'asset_metadata': meta})
-        visual_assets_report.append({'scene_number': sn, 'composed_frame_path': sp, **meta})
-
-    report = validate_scene_visuals(rendered_for_report, topic_title=draft.title)
-    contact_sheet_path = os.path.join(output_dir, f"{draft.id}_contact_sheet.png")
-    create_contact_sheet(composed_paths, contact_sheet_path, labels=labels, cols=4)
-
-    return {
-        'draft_id': str(draft.id),
-        'status': draft.status,
-        'updated_scene_number': scene_number,
-        'category': detected_category,
-        'contact_sheet_path': contact_sheet_path,
-        'visual_quality_report': report,
-        'visual_assets': visual_assets_report,
-    }

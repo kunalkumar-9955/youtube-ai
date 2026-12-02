@@ -339,6 +339,8 @@ class SceneVisualActionView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request, *args, **kwargs):
+        from apps.media_engine.services.visual_replacement_service import VisualOperationError
+
         serializer = SceneVisualActionRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -349,10 +351,75 @@ class SceneVisualActionView(APIView):
                 scene_number=data.get('scene_number'),
                 custom_query=data.get('custom_query'),
                 force_offline_visuals=data.get('force_offline_visuals', False),
+                idempotency_key=data.get('idempotency_key'),
             )
             return Response(res, status=status.HTTP_200_OK)
+        except VisualOperationError as op_err:
+            return Response({
+                'error': op_err.message,
+                'error_code': op_err.code,
+                'operation_id': op_err.operation_data.get('id'),
+                'operation_status': op_err.operation_data.get('status'),
+                'retry_count': op_err.operation_data.get('retry_count', 0),
+                'recovery_actions': op_err.operation_data.get('recovery_actions', []),
+                'manual_action_hint': op_err.operation_data.get('manual_action_hint', ''),
+                'visual_operation': op_err.operation_data,
+            }, status=op_err.http_status)
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class DraftVisualStateView(APIView):
+    """
+    Returns authoritative persisted scene visual mappings, self-heals stale/missing contact
+    sheets if needed, and includes recent VisualOperation audit records for diagnostics.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request, *args, **kwargs):
+        from apps.channels.models import VideoDraft
+        from apps.media_engine.services.visual_replacement_service import get_authoritative_draft_visual_state
+
+        draft_id = (request.query_params.get('draft_id') or '').strip()
+        if not draft_id:
+            return Response({'error': 'draft_id query parameter is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        user = request.user
+        if user and user.is_authenticated:
+            if not VideoDraft.objects.for_user(user).filter(id=draft_id).exists():
+                return Response({'error': 'Draft not found in your organization.'}, status=status.HTTP_404_NOT_FOUND)
+        elif not getattr(settings, 'DEBUG', False):
+            return Response({'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+        try:
+            state = get_authoritative_draft_visual_state(draft_id)
+            return Response(state, status=status.HTTP_200_OK)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_404_NOT_FOUND)
+
+
+class VisualOperationListView(APIView):
+    """Lists VisualOperation audit records for a draft within the user's organization."""
+    permission_classes = [AllowAny]
+
+    def get(self, request, *args, **kwargs):
+        from apps.media_engine.models import VisualOperation
+        from apps.media_engine.services.visual_replacement_service import serialize_visual_operation
+
+        user = request.user
+        if user and user.is_authenticated:
+            qs = VisualOperation.objects.for_user(user)
+        elif getattr(settings, 'DEBUG', False):
+            qs = VisualOperation.objects.all()
+        else:
+            qs = VisualOperation.objects.none()
+
+        draft_id = (request.query_params.get('draft') or request.query_params.get('draft_id') or '').strip()
+        if draft_id:
+            qs = qs.filter(draft_id=draft_id)
+
+        ops = [serialize_visual_operation(op) for op in qs.order_by('-created_at')[:30]]
+        return Response(ops, status=status.HTTP_200_OK)
 
 
 class MediaPreviewFileView(APIView):
@@ -383,5 +450,8 @@ class MediaPreviewFileView(APIView):
             return Response({'error': 'Access denied outside media directory.'}, status=status.HTTP_403_FORBIDDEN)
         if not os.path.isfile(resolved):
             return Response({'error': 'File not found.'}, status=status.HTTP_404_NOT_FOUND)
-        return FileResponse(open(resolved, 'rb'), content_type='image/png' if resolved.lower().endswith('.png') else 'image/jpeg')
+        resp = FileResponse(open(resolved, 'rb'), content_type='image/png' if resolved.lower().endswith('.png') else 'image/jpeg')
+        resp['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        resp['Pragma'] = 'no-cache'
+        return resp
 

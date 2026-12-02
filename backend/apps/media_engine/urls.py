@@ -8,6 +8,8 @@ from .views import (
     PreviewDraftVisualsView,
     PreviewVisualsTaskStatusView,
     SceneVisualActionView,
+    DraftVisualStateView,
+    VisualOperationListView,
     MediaPreviewFileView,
 )
 
@@ -20,6 +22,8 @@ urlpatterns = [
     path('visuals/preview/', PreviewDraftVisualsView.as_view(), name='media_visuals_preview'),
     path('visuals/preview/<str:task_id>/status/', PreviewVisualsTaskStatusView.as_view(), name='media_visuals_preview_status'),
     path('visuals/scene-action/', SceneVisualActionView.as_view(), name='media_visuals_scene_action'),
+    path('visuals/state/', DraftVisualStateView.as_view(), name='media_visuals_state'),
+    path('visuals/operations/', VisualOperationListView.as_view(), name='media_visuals_operations'),
     path('files/', MediaPreviewFileView.as_view(), name='media_preview_file'),
 ]
 

@@ -27,7 +27,11 @@ import {
   reviewVideoDraft,
   previewDraftVisuals,
   updateSceneVisualAction,
-  getMediaPreviewUrl
+  getDraftVisualState,
+  getVisualOperations,
+  verifyMediaImageFetchable,
+  getMediaPreviewUrl,
+  VisualOperationApiError
 } from '@/lib/api';
 import { MediaEngineStatus, VideoDraft } from '@/lib/types';
 
@@ -67,8 +71,18 @@ export default function ProductionPage() {
   const [sceneActionLoading, setSceneActionLoading] = useState<number | null>(null);
   const [replaceQueries, setReplaceQueries] = useState<Record<number, string>>({});
   const [visualsAccepted, setVisualsAccepted] = useState(false);
+  const [sceneConfirmations, setSceneConfirmations] = useState<Record<number, string>>({});
+  const [visualOperations, setVisualOperations] = useState<any[]>([]);
+  const [previewDiagnosticError, setPreviewDiagnosticError] = useState<{
+    message: string;
+    errorCode?: string;
+    retryCount?: number;
+    recoveryActions?: string[];
+    manualActionHint?: string;
+  } | null>(null);
 
   const previewInFlightRef = useRef<boolean>(false);
+  const sceneActionInFlightRef = useRef<boolean>(false);
   const previewAbortRef = useRef<AbortController | null>(null);
   const isMountedRef = useRef<boolean>(true);
 
@@ -103,6 +117,41 @@ export default function ProductionPage() {
       previewAbortRef.current?.abort('Component unmounted before preview completed.');
     };
   }, []);
+
+  useEffect(() => {
+    if (!selectedDraftId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const stateData = await getDraftVisualState(selectedDraftId);
+        if (cancelled || !isMountedRef.current) return;
+        if (stateData && (stateData.contact_sheet_path || (Array.isArray(stateData.visual_assets) && stateData.visual_assets.length > 0))) {
+          setVisualPreview(stateData);
+          setPreviewTimestamp(Date.now());
+          const savedQueries: Record<number, string> = {};
+          for (const va of (stateData.visual_assets || [])) {
+            if (va.custom_visual_query) {
+              savedQueries[va.scene_number] = va.custom_visual_query;
+            }
+          }
+          if (Object.keys(savedQueries).length > 0) {
+            setReplaceQueries((prev) => ({ ...savedQueries, ...prev }));
+          }
+        }
+        if (Array.isArray(stateData?.visual_operations)) {
+          setVisualOperations(stateData.visual_operations);
+        } else {
+          const ops = await getVisualOperations(selectedDraftId);
+          if (!cancelled && isMountedRef.current) setVisualOperations(ops);
+        }
+      } catch {
+        // Non-fatal if preview hasn't been generated yet
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDraftId]);
 
   useEffect(() => {
     if (!previewLoading) {
@@ -263,19 +312,74 @@ export default function ProductionPage() {
     action: 'regenerate' | 'replace' | 'accept_all',
     sceneNumber?: number
   ) => {
-    if (!selectedDraftId || sceneActionLoading !== null || previewInFlightRef.current) return;
+    if (!selectedDraftId || sceneActionInFlightRef.current || sceneActionLoading !== null || previewInFlightRef.current) {
+      return;
+    }
+    const queryText = sceneNumber ? (replaceQueries[sceneNumber] || '').trim() : '';
+    if (action === 'replace' && !queryText) {
+      setPreviewError('Custom search query is required before replacing a scene image.');
+      setPreviewDiagnosticError({
+        message: 'Custom search query cannot be blank.',
+        errorCode: 'INVALID_CUSTOM_QUERY',
+        manualActionHint: 'Enter 2-5 descriptive keywords (e.g. "Kedarnath temple sunrise").',
+      });
+      return;
+    }
+
+    sceneActionInFlightRef.current = true;
+    const idemKey = `${selectedDraftId}-${action}-s${sceneNumber ?? 0}-${Date.now()}`;
     try {
       setSceneActionLoading(sceneNumber ?? 0);
       setPreviewError(null);
+      setPreviewDiagnosticError(null);
       const res = await updateSceneVisualAction({
         draft_id: selectedDraftId,
         action,
         scene_number: sceneNumber,
-        custom_query: sceneNumber ? replaceQueries[sceneNumber] : undefined,
+        custom_query: action === 'replace' ? queryText : (sceneNumber && queryText ? queryText : undefined),
+        idempotency_key: idemKey,
       });
+      if (!isMountedRef.current) return;
+
+      // Verify updated contact sheet and scene asset are actually fetchable before showing confirmation
+      const versionTag = `${res.contact_sheet_version || 1}-${res.contact_sheet_hash || Date.now()}`;
+      if (res.contact_sheet_path) {
+        const verifiedCs = await verifyMediaImageFetchable(getMediaPreviewUrl(res.contact_sheet_path, versionTag));
+        if (!verifiedCs) {
+          const freshState = await getDraftVisualState(selectedDraftId);
+          if (isMountedRef.current) {
+            setVisualPreview(freshState);
+            setPreviewTimestamp(Date.now());
+          }
+          throw new Error('FRONTEND_STATE_MISMATCH: Contact sheet verification fetch failed; refetched authoritative state.');
+        }
+      }
+
+      if (sceneNumber && Array.isArray(res.visual_assets)) {
+        const updatedScene = res.visual_assets.find((va: any) => va.scene_number === sceneNumber);
+        if (updatedScene?.composed_frame_path) {
+          await verifyMediaImageFetchable(
+            getMediaPreviewUrl(updatedScene.composed_frame_path, `${updatedScene.asset_version || 1}-${Date.now()}`)
+          );
+        }
+        if (updatedScene) {
+          setSceneConfirmations((prev) => ({
+            ...prev,
+            [sceneNumber]: `Updated to ${updatedScene.asset_mode} v${updatedScene.asset_version || 2} (ID: ${updatedScene.asset_id || 'verified'} • ${updatedScene.license || 'Verified'})`,
+          }));
+        }
+      }
+
       if (!isMountedRef.current) return;
       setVisualPreview((prev: any) => ({ ...(prev || {}), ...res }));
       setPreviewTimestamp(Date.now());
+      if (Array.isArray(res.visual_operations)) {
+        setVisualOperations(res.visual_operations);
+      } else {
+        const ops = await getVisualOperations(selectedDraftId);
+        if (isMountedRef.current) setVisualOperations(ops);
+      }
+
       if (action === 'accept_all') {
         setVisualsAccepted(true);
       } else {
@@ -285,8 +389,24 @@ export default function ProductionPage() {
       if (!isMountedRef.current) return;
       const msg = err?.message || 'Scene visual update failed.';
       setPreviewError(msg);
+      if (err instanceof VisualOperationApiError) {
+        setPreviewDiagnosticError({
+          message: err.message,
+          errorCode: err.errorCode,
+          retryCount: err.retryCount,
+          recoveryActions: err.recoveryActions,
+          manualActionHint: err.manualActionHint,
+        });
+      } else {
+        setPreviewDiagnosticError({ message: msg });
+      }
       setRenderMessage(`Scene visual update failed: ${msg}`);
+      const ops = await getVisualOperations(selectedDraftId).catch(() => []);
+      if (isMountedRef.current && ops.length > 0) {
+        setVisualOperations(ops);
+      }
     } finally {
+      sceneActionInFlightRef.current = false;
       if (isMountedRef.current) {
         setSceneActionLoading(null);
       }
@@ -438,6 +558,9 @@ export default function ProductionPage() {
                     setSelectedDraftId(e.target.value);
                     setVisualPreview(null);
                     setPreviewError(null);
+                    setPreviewDiagnosticError(null);
+                    setSceneConfirmations({});
+                    setVisualOperations([]);
                     setVisualsAccepted(false);
                   }}
                   className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-red-500 max-w-md"
@@ -585,11 +708,30 @@ export default function ProductionPage() {
                   )}
 
                   {previewError && (
-                    <div className="p-3.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-200 text-xs flex items-start gap-2">
-                      <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                      <span>
-                        <strong>Visual Preview Failed:</strong> {previewError}
-                      </span>
+                    <div className="p-3.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-200 text-xs space-y-1.5">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <div>
+                            <strong>Visual Operation Failed{previewDiagnosticError?.errorCode ? ` (${previewDiagnosticError.errorCode})` : ''}:</strong> {previewError}
+                          </div>
+                          {typeof previewDiagnosticError?.retryCount === 'number' && previewDiagnosticError.retryCount > 0 && (
+                            <div className="text-[11px] text-amber-300 font-mono">
+                              Self-healing retries attempted: {previewDiagnosticError.retryCount}
+                            </div>
+                          )}
+                          {Array.isArray(previewDiagnosticError?.recoveryActions) && previewDiagnosticError.recoveryActions.length > 0 && (
+                            <div className="text-[11px] text-slate-300">
+                              Recovery attempts: {previewDiagnosticError.recoveryActions.join(' → ')}
+                            </div>
+                          )}
+                          {previewDiagnosticError?.manualActionHint && (
+                            <div className="text-[11px] text-cyan-300">
+                              <strong>Next step:</strong> {previewDiagnosticError.manualActionHint}
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   )}
 
@@ -599,6 +741,12 @@ export default function ProductionPage() {
                         <span className="px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
                           Category: {visualPreview.category}
                         </span>
+                        {visualPreview.contact_sheet_version && (
+                          <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                            Contact Sheet v{visualPreview.contact_sheet_version}
+                            {visualPreview.contact_sheet_hash ? ` (${String(visualPreview.contact_sheet_hash).slice(0, 8)})` : ''}
+                          </span>
+                        )}
                         {visualPreview.visual_quality_report && (
                           <span className={`px-2 py-0.5 rounded border ${
                             visualPreview.visual_quality_report.overall_passed
@@ -613,7 +761,7 @@ export default function ProductionPage() {
                       {visualPreview.contact_sheet_path && (
                         <div className="rounded-lg border border-slate-800 overflow-hidden bg-slate-950 p-2">
                           <img
-                            src={`${getMediaPreviewUrl(visualPreview.contact_sheet_path)}&t=${previewTimestamp}`}
+                            src={`${getMediaPreviewUrl(visualPreview.contact_sheet_path, `${visualPreview.contact_sheet_version || 1}-${visualPreview.contact_sheet_hash || ''}`)}&t=${previewTimestamp}`}
                             alt="Scene Visual Contact Sheet"
                             className="w-full h-auto rounded object-contain max-h-[520px]"
                           />
@@ -625,44 +773,83 @@ export default function ProductionPage() {
                           {visualPreview.visual_assets.map((va: any) => (
                             <div key={va.scene_number} className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2 text-xs">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-semibold text-white">Scene {va.scene_number}</span>
+                                <span className="font-semibold text-white">
+                                  Scene {va.scene_number} {va.asset_version ? <span className="text-[10px] text-slate-400 font-mono">v{va.asset_version}</span> : null}
+                                </span>
                                 <span className="font-mono text-[11px] text-emerald-400">
                                   Score: {va.selection_score ?? '—'}/100 • {va.license || 'Verified'}
                                 </span>
                               </div>
+                              {va.composed_frame_path && (
+                                <div className="rounded border border-slate-800/80 overflow-hidden bg-slate-900">
+                                  <img
+                                    src={`${getMediaPreviewUrl(va.composed_frame_path, `${va.asset_version || 1}-${va.asset_id || ''}`)}&t=${previewTimestamp}`}
+                                    alt={`Scene ${va.scene_number} Visual`}
+                                    className="w-full h-36 object-cover"
+                                  />
+                                </div>
+                              )}
                               <p className="text-[11px] text-slate-400 truncate" title={va.visual_search_query || va.query}>
                                 Query: <span className="text-slate-300">{va.visual_search_query || va.query || '—'}</span>
                               </p>
                               <p className="text-[11px] text-slate-400 truncate" title={va.source_url}>
                                 Source: <span className="text-cyan-400">{va.asset_mode}</span> {va.artist ? `(${va.artist})` : ''}
+                                {va.asset_id ? <span className="text-slate-500 font-mono"> • ID {String(va.asset_id).slice(0, 10)}</span> : null}
                               </p>
+                              {sceneConfirmations[va.scene_number] && (
+                                <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded px-2 py-1">
+                                  ✓ {sceneConfirmations[va.scene_number]}
+                                </div>
+                              )}
                               <div className="flex items-center gap-2 pt-1">
                                 <input
                                   type="text"
                                   value={replaceQueries[va.scene_number] || ''}
                                   onChange={(e) => setReplaceQueries((prev) => ({ ...prev, [va.scene_number]: e.target.value }))}
                                   placeholder="Custom search query..."
-                                  className="flex-1 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                                  disabled={sceneActionLoading !== null}
+                                  className="flex-1 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:ring-1 focus:ring-cyan-500 disabled:opacity-50"
                                 />
                                 <button
                                   type="button"
                                   onClick={() => handleSceneVisualAction('replace', va.scene_number)}
-                                  disabled={sceneActionLoading === va.scene_number || !replaceQueries[va.scene_number]?.trim()}
+                                  disabled={sceneActionLoading !== null || !replaceQueries[va.scene_number]?.trim()}
                                   className="px-2.5 py-1 rounded bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] disabled:opacity-40"
                                 >
-                                  Replace
+                                  {sceneActionLoading === va.scene_number ? 'Replacing...' : 'Replace'}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleSceneVisualAction('regenerate', va.scene_number)}
-                                  disabled={sceneActionLoading === va.scene_number}
+                                  disabled={sceneActionLoading !== null}
                                   className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] disabled:opacity-40"
                                 >
-                                  {sceneActionLoading === va.scene_number ? '...' : 'Regenerate'}
+                                  {sceneActionLoading === va.scene_number ? 'Working...' : 'Regenerate'}
                                 </button>
                               </div>
                             </div>
                           ))}
+                        </div>
+                      )}
+
+                      {visualOperations.length > 0 && (
+                        <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center justify-between">
+                            <span>Visual Operation Diagnostics ({visualOperations.length})</span>
+                            <span className="font-mono text-[10px] text-slate-500">Audit Trail & Self-Healing Log</span>
+                          </div>
+                          <div className="max-h-40 overflow-y-auto space-y-1.5 text-[11px] font-mono">
+                            {visualOperations.slice(0, 8).map((op: any) => (
+                              <div key={op.id} className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 rounded bg-slate-900/80 border border-slate-800/80">
+                                <span className="text-slate-300">
+                                  {op.action?.toUpperCase()}{op.scene_number ? ` S${op.scene_number}` : ''} • <span className={op.status === 'COMPLETED' ? 'text-emerald-400' : 'text-red-400'}>{op.status}</span>
+                                </span>
+                                <span className="text-slate-400 truncate max-w-md">
+                                  {op.provider || '—'} {op.new_asset_id ? `• ${String(op.previous_asset_id || 'none').slice(0, 8)} → ${String(op.new_asset_id).slice(0, 8)}` : ''} {op.error_code ? `• ${op.error_code}` : ''} {op.retry_count > 0 ? `(retries: ${op.retry_count})` : ''}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>

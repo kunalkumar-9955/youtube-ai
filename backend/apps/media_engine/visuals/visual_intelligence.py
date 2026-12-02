@@ -191,6 +191,112 @@ def classify_content_category(topic_title: str, context_text: str = '') -> str:
     return max(CATEGORIES, key=lambda c: scores.get(c, 0))
 
 
+PROMPT_FILLER_TOKENS = {
+    'detailed', 'detail', 'high', 'quality', 'artwork', 'artistic', 'clearly',
+    'visible', 'beautiful', 'majestic', 'atmosphere', 'atmospheric', 'traditional',
+    'holding', 'hand', 'hands', 'foreground', 'background', 'close', 'closeup',
+    'close-up', 'very', 'ultra', 'realistic', 'photorealistic', 'cinematic',
+    'dramatic', 'stunning', 'epic', 'vibrant', 'bright', 'dark', 'moody',
+    '4k', '8k', 'hd', 'uhd', 'shot', 'view', 'style', 'look', 'render',
+    'three-pronged', 'three', 'pronged', 'indian', 'hindu', 'devotional',
+    'lord', 'god', 'spiritual', 'sacred', 'ancient',
+}
+
+
+def distill_search_queries(raw_query: str, max_variants: int = 5) -> Dict[str, Any]:
+    """
+    Converts verbose natural-language or prompt-style custom queries into concise
+    multi-provider searchable keyword combinations and negative filter constraints.
+    Raises ValueError('INVALID_CUSTOM_QUERY: ...') on empty/non-searchable inputs.
+    """
+    text = re.sub(r'\s+', ' ', str(raw_query or '')).strip()
+    if not text or len(re.findall(r'[a-zA-Z0-9\u0900-\u097f]{2,}', text)) == 0:
+        raise ValueError("INVALID_CUSTOM_QUERY: Custom search query must contain searchable words or entity names.")
+
+    low = text.lower()
+    negative_hints: List[str] = []
+    # Extract "no <term>" / "without <term>" exclusions cleanly so they do not break keyword AND searches
+    neg_matches = re.findall(r'\b(?:no|without)\s+([a-z0-9\-\s]{2,32}?)(?:,|;|\.|$)', low)
+    cleaned_for_terms = re.sub(r'\b(?:no|without)\s+[a-z0-9\-\s]{2,32}(?=,|;|\.|$)', ' ', text, flags=re.IGNORECASE)
+    for phrase in neg_matches:
+        for tok in re.findall(r'[a-zA-Z0-9]{3,}', phrase):
+            if tok not in ('foreground', 'background'):
+                negative_hints.append(tok)
+                if tok in ('people', 'crowd', 'person'):
+                    negative_hints.extend([
+                        'crowd', 'crowds', 'selfie', 'group', 'tourist', 'tourists',
+                        'devotee', 'devotees', 'pilgrim', 'pilgrims', 'visitors',
+                    ])
+
+    all_tokens = re.findall(r'[a-zA-Z0-9\u0900-\u097f][a-zA-Z0-9\u0900-\u097f\-]{1,}', cleaned_for_terms)
+    core_tokens: List[str] = []
+    seen_core: Set[str] = set()
+    secondary_tokens: List[str] = []
+    for tok in all_tokens:
+        tl = tok.lower()
+        if tl in STOP_TOKENS or tl in seen_core or tok.isdigit():
+            continue
+        if tl in PROMPT_FILLER_TOKENS:
+            secondary_tokens.append(tok)
+            continue
+        seen_core.add(tl)
+        core_tokens.append(tok)
+
+    if not core_tokens:
+        core_tokens = [t for t in all_tokens if t.lower() not in STOP_TOKENS][:4]
+    if not core_tokens:
+        raise ValueError("INVALID_CUSTOM_QUERY: Custom search query contains no descriptive visual subjects.")
+
+    # De-emphasize generic words after concrete subjects
+    generic_noun_tail = {'view', 'temple', 'drum', 'art', 'photo', 'picture', 'image', 'mountain', 'mountains', 'sunrise'}
+    primary_subjects = [t for t in core_tokens if t.lower() not in generic_noun_tail]
+    context_nouns = [t for t in core_tokens if t.lower() in generic_noun_tail]
+    ordered = primary_subjects + context_nouns
+
+    variants: List[str] = []
+    seen_v: Set[str] = set()
+
+    def _add_variant(v: str) -> None:
+        vn = re.sub(r'\s+', ' ', v).strip()
+        if vn and vn.lower() not in seen_v:
+            seen_v.add(vn.lower())
+            variants.append(vn)
+
+    # 1. Exact short query if already compact (<= 4 meaningful words)
+    if len(core_tokens) <= 4 and len(all_tokens) <= 5:
+        _add_variant(" ".join(core_tokens))
+
+    # 2. Top 3 distinct concrete terms
+    if len(ordered) >= 3:
+        _add_variant(" ".join(ordered[:3]))
+    # 3. Top 2 distinct concrete terms + key context (e.g. "Kedarnath temple", "damaru drum", "trishul Shiva")
+    if len(ordered) >= 2:
+        _add_variant(" ".join(ordered[:2]))
+    # 4. Pairings of primary subject with context terms (sunrise, Himalaya, etc.)
+    if primary_subjects and context_nouns:
+        _add_variant(f"{primary_subjects[0]} {context_nouns[0]}")
+        if len(context_nouns) > 1:
+            _add_variant(f"{primary_subjects[0]} {context_nouns[-1]}")
+    # 5. Bilingual/domain concepts matched inside custom query (preserving focus!)
+    for triggers, mapped in BILINGUAL_CONCEPT_MAP:
+        if any(re.search(rf'(?:^|\W){re.escape(tr)}(?:$|\W)', low) for tr in triggers):
+            for mq in mapped:
+                _add_variant(mq)
+    # 6. Broad single anchor term fallback (ONLY when >= 4 chars specific entity)
+    if primary_subjects and len(primary_subjects[0]) >= 5:
+        anchor = primary_subjects[0]
+        if anchor.lower() not in ('shiva', 'india', 'indian', 'hindu'):
+            _add_variant(f"{anchor} {'India' if any(t.lower() in ('hindu', 'indian', 'shiva', 'trishul', 'damaru', 'kedarnath') for t in all_tokens) else ''}")
+            _add_variant(anchor)
+
+    return {
+        'sanitized_query': text,
+        'queries': variants[:max_variants],
+        'core_tokens': [t.lower() for t in ordered],
+        'negative_hints': list(dict.fromkeys(negative_hints)),
+    }
+
+
 def _extract_ascii_keywords(text: str) -> List[str]:
     words = re.findall(r'[a-zA-Z0-9][a-zA-Z0-9\-]{2,}', text or '')
     out: List[str] = []
@@ -209,16 +315,19 @@ def analyze_scene_visual_intent(
     category: Optional[str] = None,
     scene_number: int = 1,
     total_scenes: int = 1,
+    custom_query: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Performs intelligent scene-level visual analysis across all topic domains.
     Produces distinct search queries, accuracy constraints, and target framing per scene.
+    When custom_query is supplied, distills it into searchable queries & prioritizes
+    its core subjects cleanly over default scene cues.
     """
     visual_cue = str(scene.get('visual_cue') or '').strip()
     visual_prompt = str(scene.get('visual_generation_prompt') or '').strip()
     narration = str(scene.get('narration') or scene.get('audio_narration') or '').strip()
 
-    resolved_category = category or classify_content_category(topic_title, f"{narration} {visual_cue}")
+    resolved_category = category or classify_content_category(topic_title, f"{narration} {visual_cue} {custom_query or ''}")
     cat_cfg = CATEGORY_RULES.get(resolved_category, CATEGORY_RULES['EDUCATION'])
 
     # Prioritize scene-specific text FIRST so every scene gets distinct queries
@@ -228,6 +337,15 @@ def analyze_scene_visual_intent(
 
     queries: List[str] = []
     entity_tokens: List[str] = []
+    custom_tokens: List[str] = []
+    custom_negative_hints: List[str] = []
+
+    if custom_query is not None and custom_query.strip():
+        distilled = distill_search_queries(custom_query.strip(), max_variants=6)
+        queries.extend(distilled['queries'])
+        custom_tokens = distilled['core_tokens']
+        custom_negative_hints = distilled['negative_hints']
+        entity_tokens.extend(custom_tokens)
 
     # 1. Match scene-specific concepts first (before falling back to broad topic concepts)
     for triggers, mapped_queries in BILINGUAL_CONCEPT_MAP:
@@ -288,9 +406,11 @@ def analyze_scene_visual_intent(
         'preferred_sources': cat_cfg['preferred_sources'],
         'accuracy_rule': cat_cfg['accuracy_rule'],
         'positive_hints': list(cat_cfg['positive_hints']),
-        'negative_hints': list(cat_cfg['negative_hints']),
+        'negative_hints': list(dict.fromkeys(list(cat_cfg['negative_hints']) + custom_negative_hints)),
+        'custom_negative_hints': custom_negative_hints,
+        'custom_tokens': custom_tokens,
         'primary_query': dedup_queries[0] if dedup_queries else topic_title[:60],
-        'queries': dedup_queries[:6],
+        'queries': dedup_queries[:8],
         'entity_tokens': list(dict.fromkeys([e.lower() for e in entity_tokens if len(e) >= 2])),
     }
 
@@ -358,24 +478,38 @@ def score_visual_candidate(
     desc_str = (candidate.get('description') or '').lower()
     query_str = (candidate.get('query') or '').lower()
     url_str = (candidate.get('source_url') or '').lower()
-    meta_blob = f"{title_str} {desc_str} {query_str}"
+    # Evaluate subject truth against ACTUAL asset title/description/URL (never let query_str mask off-subject hits)
+    asset_text = f"{title_str} {desc_str} {url_str}"
+    meta_blob = f"{title_str} {desc_str}"
 
     # Reject watermarks immediately with zero score
-    if any(wm in f"{meta_blob} {url_str}" for wm in WATERMARK_KEYWORDS):
+    if any(wm in f"{asset_text} {query_str}" for wm in WATERMARK_KEYWORDS):
         return {'total_score': 0.0, 'rejected_reason': 'WATERMARK_DETECTED', 'breakdown': {}}
 
-    # 1. Scene relevance (max 30.0)
+    # Strictly enforce user negative constraints ("no people", "without watermark/crowd") against actual asset text
+    custom_neg_hints = intent.get('custom_negative_hints') or []
+    if custom_neg_hints and any(re.search(rf'\b{re.escape(nh)}\b', asset_text.replace('_', ' ')) for nh in custom_neg_hints):
+        return {'total_score': 0.0, 'rejected_reason': 'NEGATIVE_CONSTRAINT_VIOLATED', 'breakdown': {}}
+
+    # 1. Scene relevance (max 30.0) - scored strictly against asset title/description/filename
     q_tokens = [t for t in re.findall(r'[a-zA-Z0-9\u0900-\u097f]{3,}', query_str) if t not in STOP_TOKENS]
     entity_tokens = intent.get('entity_tokens') or []
-    all_target_tokens = list(dict.fromkeys(q_tokens + entity_tokens))
-    if all_target_tokens:
-        hits = sum(1 for tok in all_target_tokens if tok in meta_blob)
-        rel_ratio = min(hits / max(min(len(q_tokens), 4), 1), 1.0)
-        # Boost if matched on candidate's own primary query
-        query_rank_bonus = 0.25 if candidate.get('query_index', 0) == 0 else 0.10
-        relevance_score = round(min(30.0, (rel_ratio * 0.8 + query_rank_bonus) * 30.0), 2)
+    custom_tokens = intent.get('custom_tokens') or []
+    asset_match_blob = asset_text.replace('_', ' ').replace('-', ' ')
+    if custom_tokens:
+        custom_hits = sum(1 for tok in custom_tokens[:6] if tok in asset_match_blob)
+        rel_ratio = min(custom_hits / max(min(len(custom_tokens), 3), 1), 1.0)
+        query_rank_bonus = 0.18 if (candidate.get('query_index', 0) == 0 and custom_hits > 0) else (0.08 if custom_hits > 0 else 0.0)
+        relevance_score = round(min(30.0, (rel_ratio * 0.82 + query_rank_bonus) * 30.0), 2)
     else:
-        relevance_score = 18.0
+        all_target_tokens = list(dict.fromkeys(q_tokens + entity_tokens))
+        if all_target_tokens:
+            hits = sum(1 for tok in all_target_tokens if tok in asset_match_blob)
+            rel_ratio = min(hits / max(min(len(q_tokens), 4), 1), 1.0)
+            query_rank_bonus = 0.25 if candidate.get('query_index', 0) == 0 else 0.10
+            relevance_score = round(min(30.0, (rel_ratio * 0.8 + query_rank_bonus) * 30.0), 2)
+        else:
+            relevance_score = 18.0
 
     # 2. Visual quality from actual decoded pixels (max 20.0)
     if metrics:
@@ -391,10 +525,18 @@ def score_visual_candidate(
 
     # 3. Subject accuracy & category compliance (max 20.0)
     accuracy_score = 13.0
-    pos_hits = sum(1 for h in intent.get('positive_hints', []) if h in meta_blob)
-    neg_hits = sum(1 for h in intent.get('negative_hints', []) if h in meta_blob)
+    pos_hits = sum(1 for h in intent.get('positive_hints', []) if h in asset_match_blob)
+    neg_hits = sum(1 for h in intent.get('negative_hints', []) if h in asset_match_blob)
     accuracy_score += min(pos_hits * 2.5, 7.0)
     accuracy_score -= neg_hits * 6.0
+    if custom_tokens:
+        # Reward exact subject token hits in asset text; strongly penalize zero core-subject overlap
+        key_custom = [t for t in custom_tokens[:3] if len(t) >= 4]
+        custom_subject_hits = sum(1 for t in key_custom if t in asset_match_blob)
+        if key_custom and custom_subject_hits == 0:
+            accuracy_score -= 10.0
+        elif custom_subject_hits > 0:
+            accuracy_score += min(custom_subject_hits * 2.5, 5.0)
 
     # Category-specific accuracy rules
     cat = intent.get('category')

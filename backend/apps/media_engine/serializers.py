@@ -53,4 +53,5 @@ class SceneVisualActionRequestSerializer(serializers.Serializer):
     scene_number = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     custom_query = serializers.CharField(max_length=255, required=False, allow_blank=True, allow_null=True)
     force_offline_visuals = serializers.BooleanField(default=False)
+    idempotency_key = serializers.CharField(max_length=128, required=False, allow_blank=True, allow_null=True)
 

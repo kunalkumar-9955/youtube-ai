@@ -3,18 +3,21 @@ import json
 import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import httpx
 from PIL import Image, ImageDraw, ImageOps, ImageStat
 
+from .error_registry import sanitize_log_text
 from .symbolic_illustrator import generate_symbolic_artwork
 from .visual_intelligence import (
     WATERMARK_KEYWORDS,
     analyze_scene_visual_intent,
     classify_content_category,
     compute_image_metrics,
+    distill_search_queries,
     hamming_distance_hex,
     score_visual_candidate,
 )
@@ -22,11 +25,71 @@ from .visual_intelligence import (
 logger = logging.getLogger('tubepilot.media.assets')
 
 WIKIMEDIA_COMMONS_API = "https://commons.wikimedia.org/w/api.php"
+WIKIPEDIA_EN_API = "https://en.wikipedia.org/w/api.php"
 NASA_IMAGES_API = "https://images-api.nasa.gov/search"
+OPENVERSE_API = "https://api.openverse.org/v1/images/"
 WIKIMEDIA_USER_AGENT = "TubePilotAI/1.0 (https://github.com/tubepilot; dev@tubepilot.local)"
 
 ALLOWED_LICENSE_TOKENS = ('public domain', 'cc0', 'cc-by', 'cc by', 'pd-', 'nasa public domain')
 DISALLOWED_LICENSE_TOKENS = ('noncommercial', 'nc-', 'by-nc', 'nd', 'copyright', 'fair use', 'all rights reserved')
+
+
+def compute_asset_id(source_name: str, source_url: str, sha256: str = '') -> str:
+    key = f"{(source_name or 'UNKNOWN').upper()}:{source_url or sha256}"
+    return hashlib.sha256(key.encode('utf-8')).hexdigest()[:16]
+
+
+def _request_with_retry(
+    client: httpx.Client,
+    url: str,
+    *,
+    params: Optional[Dict[str, Any]] = None,
+    max_attempts: int = 3,
+    provider: str = '',
+    diagnostics: Optional[Dict[str, Any]] = None,
+) -> Optional[httpx.Response]:
+    """Executes bounded GET requests with Retry-After respect on 429/503 and exponential backoff."""
+    bounded = max(1, min(int(max_attempts), 3))
+    for attempt in range(bounded):
+        try:
+            resp = client.get(url, params=params)
+            if resp.status_code in (429, 503):
+                if diagnostics is not None:
+                    diagnostics['last_error_code'] = 'PROVIDER_RATE_LIMIT'
+                    diagnostics.setdefault('recovery_actions', []).append(
+                        f"{provider or 'provider'} returned HTTP {resp.status_code}; backoff retry {attempt + 1}/{bounded}"
+                    )
+                if attempt + 1 < bounded:
+                    retry_after = resp.headers.get('Retry-After', '')
+                    try:
+                        delay = min(max(float(retry_after), 0.3), 3.0)
+                    except (TypeError, ValueError):
+                        delay = min(0.5 * (2 ** attempt), 3.0)
+                    time.sleep(delay)
+                    continue
+                return None
+            return resp
+        except httpx.TimeoutException as exc:
+            if diagnostics is not None:
+                diagnostics['last_error_code'] = 'REQUEST_TIMEOUT'
+                diagnostics.setdefault('recovery_actions', []).append(
+                    f"{provider or 'provider'} timed out ({sanitize_log_text(exc, 120)}); retry {attempt + 1}/{bounded}"
+                )
+            if attempt + 1 < bounded:
+                time.sleep(min(0.4 * (2 ** attempt), 2.0))
+                continue
+            return None
+        except httpx.RequestError as exc:
+            if diagnostics is not None:
+                diagnostics['last_error_code'] = 'NETWORK_INTERRUPTION'
+                diagnostics.setdefault('recovery_actions', []).append(
+                    f"{provider or 'provider'} network error ({sanitize_log_text(exc, 120)}); retry {attempt + 1}/{bounded}"
+                )
+            if attempt + 1 < bounded:
+                time.sleep(min(0.4 * (2 ** attempt), 2.0))
+                continue
+            return None
+    return None
 
 
 def get_asset_cache_dir() -> str:
@@ -81,6 +144,7 @@ def search_wikimedia_commons(
     exclude_urls: Optional[Set[str]] = None,
     limit: int = 12,
     intent: Optional[Dict[str, Any]] = None,
+    diagnostics: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Queries Wikimedia Commons across prioritized queries retrieving up to 12 permissive candidates."""
     headers = {'User-Agent': WIKIMEDIA_USER_AGENT}
@@ -92,38 +156,45 @@ def search_wikimedia_commons(
         for q_idx, query in enumerate(queries):
             if len(candidates) >= 12:
                 break
-            try:
-                resp = client.get(
-                    WIKIMEDIA_COMMONS_API,
-                    params={
-                        'action': 'query',
-                        'generator': 'search',
-                        'gsrnamespace': 6,
-                        'gsrsearch': f'{query} filetype:bitmap',
-                        'gsrlimit': limit,
-                        'prop': 'imageinfo',
-                        'iiprop': 'url|size|mime|extmetadata',
-                        'iiurlwidth': 1280,
-                        'format': 'json',
-                    },
-                )
-            except Exception:
-                continue
-            if resp.status_code != 200 or not resp.text.strip():
+            resp = _request_with_retry(
+                client,
+                WIKIMEDIA_COMMONS_API,
+                params={
+                    'action': 'query',
+                    'generator': 'search',
+                    'gsrnamespace': 6,
+                    'gsrsearch': f'{query} filetype:bitmap',
+                    'gsrlimit': limit,
+                    'prop': 'imageinfo',
+                    'iiprop': 'url|size|mime|extmetadata',
+                    'iiurlwidth': 1280,
+                    'format': 'json',
+                },
+                max_attempts=2,
+                provider='WIKIMEDIA_COMMONS',
+                diagnostics=diagnostics,
+            )
+            if resp is None or resp.status_code != 200 or not resp.text.strip():
                 continue
             pages = (resp.json().get('query') or {}).get('pages') or {}
             for page in pages.values():
                 ii = (page.get('imageinfo') or [{}])[0]
                 mime = (ii.get('mime') or '').lower()
                 if mime not in ('image/jpeg', 'image/png', 'image/webp'):
+                    if diagnostics is not None:
+                        diagnostics['rejected_reasons'].append('UNSUPPORTED_FORMAT')
                     continue
                 w = int(ii.get('width') or 0)
                 h = int(ii.get('height') or 0)
                 if w < 600 or h < 480:
+                    if diagnostics is not None:
+                        diagnostics['rejected_reasons'].append('LOW_RESOLUTION')
                     continue
                 meta = ii.get('extmetadata') or {}
                 lic_short = (meta.get('LicenseShortName') or {}).get('value', '')
                 if not is_permissive_license(lic_short):
+                    if diagnostics is not None:
+                        diagnostics['rejected_reasons'].append('INVALID_LICENSE')
                     continue
                 orig_url = (ii.get('url') or '').split('?')[0]
                 dl_url = ii.get('thumburl') or orig_url
@@ -133,6 +204,8 @@ def search_wikimedia_commons(
                 desc_raw = (meta.get('ImageDescription') or {}).get('value', '')
                 desc_clean = re.sub(r'<[^>]+>', ' ', desc_raw).strip()[:300]
                 if is_watermark_or_stock_trap(f"{title_str} {desc_clean} {orig_url}"):
+                    if diagnostics is not None:
+                        diagnostics['rejected_reasons'].append('IRRELEVANT_IMAGE')
                     continue
 
                 artist_raw = (meta.get('Artist') or {}).get('value', 'Wikimedia Commons Contributor')
@@ -142,6 +215,7 @@ def search_wikimedia_commons(
 
                 cand = {
                     'source_name': 'WIKIMEDIA_COMMONS',
+                    'asset_id': compute_asset_id('WIKIMEDIA_COMMONS', orig_url),
                     'commons_title': title_str,
                     'description': desc_clean,
                     'source_url': orig_url,
@@ -160,6 +234,197 @@ def search_wikimedia_commons(
                 if not pre_score.get('rejected_reason'):
                     cand['pre_score'] = pre_score['total_score']
                     candidates.append(cand)
+                elif diagnostics is not None:
+                    diagnostics['rejected_reasons'].append('IRRELEVANT_IMAGE')
+
+    candidates.sort(key=lambda c: c.get('pre_score', 0.0), reverse=True)
+    return candidates
+
+
+def search_wikipedia_pageimages(
+    queries: List[str],
+    prefer_portrait: bool = False,
+    exclude_urls: Optional[Set[str]] = None,
+    limit: int = 8,
+    intent: Optional[Dict[str, Any]] = None,
+    diagnostics: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Alternate free provider: queries English Wikipedia articles for visual matches, then verifies
+    underlying Wikimedia Commons file license and resolution via imageinfo API.
+    """
+    headers = {'User-Agent': WIKIMEDIA_USER_AGENT}
+    candidates: List[Dict[str, Any]] = []
+    seen_urls: Set[str] = set(exclude_urls or set())
+    intent_obj = intent or {'positive_hints': [], 'negative_hints': [], 'entity_tokens': []}
+    file_titles: List[Tuple[str, int, str]] = []
+
+    with httpx.Client(timeout=10.0, headers=headers, follow_redirects=True) as client:
+        for q_idx, query in enumerate(queries[:3]):
+            resp = _request_with_retry(
+                client,
+                WIKIPEDIA_EN_API,
+                params={
+                    'action': 'query',
+                    'generator': 'search',
+                    'gsrsearch': query,
+                    'gsrlimit': min(limit, 6),
+                    'prop': 'pageimages|images',
+                    'piprop': 'name',
+                    'imlimit': 8,
+                    'format': 'json',
+                },
+                max_attempts=2,
+                provider='WIKIPEDIA_PAGEIMAGES',
+                diagnostics=diagnostics,
+            )
+            if resp is None or resp.status_code != 200 or not resp.text.strip():
+                continue
+            pages = (resp.json().get('query') or {}).get('pages') or {}
+            for page in pages.values():
+                if page.get('pageimage'):
+                    file_titles.append((f"File:{page['pageimage']}", q_idx, query))
+                for im_obj in (page.get('images') or []):
+                    t = im_obj.get('title', '')
+                    if t and any(t.lower().endswith(ext) for ext in ('.jpg', '.jpeg', '.png', '.webp')):
+                        if 'commons-logo' not in t.lower() and 'icon' not in t.lower() and 'flag_of' not in t.lower():
+                            file_titles.append((t, q_idx, query))
+
+        if not file_titles:
+            return []
+
+        unique_titles = list(dict.fromkeys(ft[0] for ft in file_titles))[:15]
+        title_meta_map = {ft[0]: (ft[1], ft[2]) for ft in reversed(file_titles)}
+        info_resp = _request_with_retry(
+            client,
+            WIKIMEDIA_COMMONS_API,
+            params={
+                'action': 'query',
+                'titles': '|'.join(unique_titles),
+                'prop': 'imageinfo',
+                'iiprop': 'url|size|mime|extmetadata',
+                'iiurlwidth': 1280,
+                'format': 'json',
+            },
+            max_attempts=2,
+            provider='WIKIPEDIA_PAGEIMAGES',
+            diagnostics=diagnostics,
+        )
+        if info_resp is None or info_resp.status_code != 200 or not info_resp.text.strip():
+            return []
+        pages = (info_resp.json().get('query') or {}).get('pages') or {}
+        for page in pages.values():
+            ii = (page.get('imageinfo') or [{}])[0]
+            mime = (ii.get('mime') or '').lower()
+            w = int(ii.get('width') or 0)
+            h = int(ii.get('height') or 0)
+            if mime not in ('image/jpeg', 'image/png', 'image/webp') or w < 600 or h < 480:
+                continue
+            meta = ii.get('extmetadata') or {}
+            lic_short = (meta.get('LicenseShortName') or {}).get('value', '')
+            if not is_permissive_license(lic_short):
+                continue
+            orig_url = (ii.get('url') or '').split('?')[0]
+            dl_url = ii.get('thumburl') or orig_url
+            if not orig_url or orig_url in seen_urls or dl_url in seen_urls:
+                continue
+            title_str = page.get('title', '')
+            desc_raw = (meta.get('ImageDescription') or {}).get('value', '')
+            desc_clean = re.sub(r'<[^>]+>', ' ', desc_raw).strip()[:300]
+            if is_watermark_or_stock_trap(f"{title_str} {desc_clean} {orig_url}"):
+                continue
+            artist_raw = (meta.get('Artist') or {}).get('value', 'Wikipedia Commons Contributor')
+            artist_clean = re.sub(r'<[^>]+>', '', artist_raw).strip()[:120]
+            seen_urls.add(orig_url)
+            seen_urls.add(dl_url)
+            q_idx, q_text = title_meta_map.get(title_str, (0, queries[0] if queries else ''))
+            cand = {
+                'source_name': 'WIKIPEDIA_PAGEIMAGES',
+                'asset_id': compute_asset_id('WIKIPEDIA_PAGEIMAGES', orig_url),
+                'commons_title': title_str,
+                'description': desc_clean,
+                'source_url': orig_url,
+                'download_url': dl_url,
+                'description_url': ii.get('descriptionurl') or orig_url,
+                'license': lic_short,
+                'artist': artist_clean or 'Wikipedia Commons Contributor',
+                'width': w,
+                'height': h,
+                'mime': mime,
+                'query': q_text,
+                'query_index': q_idx,
+            }
+            fmt = 'SHORTS' if prefer_portrait else 'LONG_FORM'
+            pre_score = score_visual_candidate(cand, intent_obj, metrics=None, format_type=fmt)
+            if not pre_score.get('rejected_reason'):
+                cand['pre_score'] = pre_score['total_score']
+                candidates.append(cand)
+
+    candidates.sort(key=lambda c: c.get('pre_score', 0.0), reverse=True)
+    return candidates
+
+
+def search_openverse_images(
+    queries: List[str],
+    exclude_urls: Optional[Set[str]] = None,
+    limit: int = 8,
+    intent: Optional[Dict[str, Any]] = None,
+    diagnostics: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Queries free anonymous Openverse API strictly for CC0 / PD / CC-BY permissive bitmap photos."""
+    headers = {'User-Agent': WIKIMEDIA_USER_AGENT}
+    candidates: List[Dict[str, Any]] = []
+    seen_urls: Set[str] = set(exclude_urls or set())
+    intent_obj = intent or {'positive_hints': [], 'negative_hints': [], 'entity_tokens': []}
+
+    with httpx.Client(timeout=8.0, headers=headers, follow_redirects=True) as client:
+        for q_idx, query in enumerate(queries[:2]):
+            resp = _request_with_retry(
+                client,
+                OPENVERSE_API,
+                params={'q': query, 'license_type': 'commercial,modification', 'page_size': limit},
+                max_attempts=1,
+                provider='OPENVERSE',
+                diagnostics=diagnostics,
+            )
+            if resp is None or resp.status_code != 200 or not resp.text.strip():
+                continue
+            for item in (resp.json().get('results') or []):
+                orig_url = (item.get('url') or '').split('?')[0]
+                if not orig_url or orig_url in seen_urls:
+                    continue
+                w = int(item.get('width') or 0)
+                h = int(item.get('height') or 0)
+                if w < 600 or h < 480:
+                    continue
+                lic = str(item.get('license') or '').upper()
+                if lic not in ('CC0', 'PDM', 'BY', 'BY-SA'):
+                    continue
+                lic_readable = 'CC0' if lic in ('CC0', 'PDM') else f"CC {lic}"
+                title_str = str(item.get('title') or query)
+                if is_watermark_or_stock_trap(f"{title_str} {orig_url}"):
+                    continue
+                seen_urls.add(orig_url)
+                cand = {
+                    'source_name': 'OPENVERSE',
+                    'asset_id': compute_asset_id('OPENVERSE', orig_url),
+                    'commons_title': title_str[:160],
+                    'description': title_str[:250],
+                    'source_url': orig_url,
+                    'download_url': orig_url,
+                    'description_url': item.get('foreign_landing_url') or orig_url,
+                    'license': lic_readable,
+                    'artist': str(item.get('creator') or 'Openverse Contributor')[:120],
+                    'width': w,
+                    'height': h,
+                    'mime': 'image/jpeg',
+                    'query': query,
+                    'query_index': q_idx,
+                }
+                pre_score = score_visual_candidate(cand, intent_obj, metrics=None, format_type='LONG_FORM')
+                if not pre_score.get('rejected_reason'):
+                    cand['pre_score'] = pre_score['total_score']
+                    candidates.append(cand)
 
     candidates.sort(key=lambda c: c.get('pre_score', 0.0), reverse=True)
     return candidates
@@ -170,6 +435,7 @@ def search_nasa_images(
     exclude_urls: Optional[Set[str]] = None,
     limit: int = 8,
     intent: Optional[Dict[str, Any]] = None,
+    diagnostics: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Queries free NASA Image & Video Library API (no key, Public Domain) for Space/Science."""
     candidates: List[Dict[str, Any]] = []
@@ -178,11 +444,15 @@ def search_nasa_images(
 
     with httpx.Client(timeout=10.0, headers={'User-Agent': WIKIMEDIA_USER_AGENT}, follow_redirects=True) as client:
         for q_idx, query in enumerate(queries[:2]):
-            try:
-                resp = client.get(NASA_IMAGES_API, params={'q': query, 'media_type': 'image', 'page_size': limit})
-            except Exception:
-                continue
-            if resp.status_code != 200 or not resp.text.strip():
+            resp = _request_with_retry(
+                client,
+                NASA_IMAGES_API,
+                params={'q': query, 'media_type': 'image', 'page_size': limit},
+                max_attempts=2,
+                provider='NASA_IMAGES',
+                diagnostics=diagnostics,
+            )
+            if resp is None or resp.status_code != 200 or not resp.text.strip():
                 continue
             items = ((resp.json().get('collection') or {}).get('items')) or []
             for item in items:
@@ -197,6 +467,7 @@ def search_nasa_images(
                 desc_str = (data.get('description') or '')[:300]
                 cand = {
                     'source_name': 'NASA_IMAGES',
+                    'asset_id': compute_asset_id('NASA_IMAGES', img_link),
                     'commons_title': f"NASA:{nasa_id} {title_str}",
                     'description': desc_str,
                     'source_url': img_link,
@@ -233,24 +504,27 @@ def _download_or_load_candidate(
             metrics = _validate_image_bytes_or_file(cached_path)
             with open(meta_path, 'r', encoding='utf-8') as mf:
                 meta = json.load(mf)
+            meta.setdefault('asset_id', compute_asset_id(meta.get('asset_mode', cand.get('source_name', '')), cand['source_url'], meta.get('sha256', '')))
             return {**meta, 'local_path': cached_path, 'cached': True, 'metrics': metrics, 'width': metrics['width'], 'height': metrics['height']}
         except Exception:
             pass
 
     try:
         if http_client is not None:
-            img_resp = http_client.get(dl_url)
+            img_resp = _request_with_retry(http_client, dl_url, max_attempts=2, provider=cand.get('source_name', 'DOWNLOAD'))
         else:
             with httpx.Client(timeout=18.0, headers={'User-Agent': WIKIMEDIA_USER_AGENT}, follow_redirects=True) as dl_client:
-                img_resp = dl_client.get(dl_url)
-        if img_resp.status_code != 200 or len(img_resp.content) < 5000:
+                img_resp = _request_with_retry(dl_client, dl_url, max_attempts=2, provider=cand.get('source_name', 'DOWNLOAD'))
+        if img_resp is None or img_resp.status_code != 200 or len(img_resp.content) < 5000:
             return None
         with open(cached_path, 'wb') as out_f:
             out_f.write(img_resp.content)
         metrics = _validate_image_bytes_or_file(cached_path)
         sha256 = hashlib.sha256(img_resp.content).hexdigest()
+        source_mode = cand.get('source_name', 'WIKIMEDIA_COMMONS')
         meta = {
-            'asset_mode': cand.get('source_name', 'WIKIMEDIA_COMMONS'),
+            'asset_id': cand.get('asset_id') or compute_asset_id(source_mode, cand['source_url'], sha256),
+            'asset_mode': source_mode,
             'commons_title': cand.get('commons_title', ''),
             'description': cand.get('description', ''),
             'source_url': cand['source_url'],
@@ -268,13 +542,35 @@ def _download_or_load_candidate(
             json.dump(meta, mf, ensure_ascii=False, indent=2)
         return {**meta, 'local_path': cached_path, 'cached': False, 'metrics': metrics, 'width': metrics['width'], 'height': metrics['height']}
     except Exception as dl_err:
-        logger.warning("Candidate download/validation failed (%s): %s", dl_url, dl_err)
+        logger.warning("Candidate download/validation failed (%s): %s", dl_url, sanitize_log_text(dl_err))
         if os.path.exists(cached_path):
             try:
                 os.remove(cached_path)
             except Exception:
                 pass
         return None
+
+
+def _generate_broadened_queries(queries: List[str], intent: Dict[str, Any]) -> List[str]:
+    """Builds secondary keyword relaxations when primary queries return empty or exhausted sets."""
+    out: List[str] = []
+    seen = {q.lower() for q in queries}
+    tokens = list(intent.get('custom_tokens') or intent.get('entity_tokens') or [])
+    if len(tokens) >= 2:
+        pair = f"{tokens[0]} {tokens[1]}"
+        if pair.lower() not in seen:
+            out.append(pair)
+            seen.add(pair.lower())
+    if tokens:
+        for tok in tokens[:3]:
+            if len(tok) >= 4 and tok.lower() not in seen:
+                out.append(tok)
+                seen.add(tok.lower())
+    for q in intent.get('queries') or []:
+        if q.lower() not in seen:
+            out.append(q)
+            seen.add(q.lower())
+    return out[:6]
 
 
 def resolve_scene_visual_asset(
@@ -287,21 +583,39 @@ def resolve_scene_visual_asset(
     output_dir: Optional[str] = None,
     used_urls: Optional[Set[str]] = None,
     used_hashes: Optional[Set[str]] = None,
+    exclude_asset_ids: Optional[Set[str]] = None,
     force_offline: bool = False,
     custom_query: Optional[str] = None,
     category: Optional[str] = None,
     total_scenes: int = 1,
+    max_retries: int = 3,
+    allow_fallback_on_fail: bool = True,
+    diagnostics: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Universal visual asset selector:
-    1. Understands topic + scene narration + category.
-    2. Queries free permissive sources (Wikimedia Commons, NASA for Science) for 8-12 candidates.
-    3. Downloads top pre-filtered candidates, inspects ACTUAL pixels & perceptual hash.
-    4. Ranks on 6 weighted dimensions and picks best valid non-duplicate candidate.
-    5. Falls back to labeled local procedural illustration when offline/no suitable asset exists.
+    Self-healing universal visual asset selector:
+    1. Distills natural-language or custom queries cleanly into searchable keyword variants.
+    2. Queries multiple free permissive providers (Wikimedia Commons, Wikipedia PageImages,
+       NASA Images, Openverse) with bounded retries (max 3), Retry-After backoff, and fallback.
+    3. Downloads and inspects ACTUAL pixel integrity & perceptual hash, rejecting duplicates,
+       previously used assets (by URL/hash/asset_id), low resolution, watermarks, or invalid licenses.
+    4. Returns structured diagnostic telemetry cleanly; on explicit replacement with all strategies
+       exhausted and allow_fallback_on_fail=False, raises structured error instead of silent repeat.
     """
     cache_dir = get_asset_cache_dir()
     prefer_portrait = format_type.upper() == 'SHORTS'
+    diag = diagnostics if diagnostics is not None else {}
+    diag.setdefault('retry_count', 0)
+    diag.setdefault('recovery_actions', [])
+    diag.setdefault('providers_tried', [])
+    diag.setdefault('queries_tried', [])
+    diag.setdefault('rejected_reasons', [])
+    diag.setdefault('last_error_code', '')
+
+    if custom_query is not None and not custom_query.strip():
+        diag['last_error_code'] = 'INVALID_CUSTOM_QUERY'
+        raise ValueError("INVALID_CUSTOM_QUERY: Custom search query cannot be blank.")
+
     scene_obj = {'visual_cue': visual_cue, 'narration': narration, 'visual_generation_prompt': visual_cue}
     intent = analyze_scene_visual_intent(
         topic_title=topic_title or visual_cue,
@@ -309,44 +623,100 @@ def resolve_scene_visual_asset(
         category=category,
         scene_number=scene_number,
         total_scenes=total_scenes,
+        custom_query=custom_query,
     )
-    queries = ([custom_query.strip()] + intent['queries']) if custom_query and custom_query.strip() else intent['queries']
+    queries = list(intent['queries'])
+    excl_ids = set(exclude_asset_ids or set())
+    max_attempts = max(1, min(int(max_retries), 3))
 
     if not force_offline and queries:
-        try:
+        current_queries = list(queries)
+        seen_attempt_urls: Set[str] = set(used_urls or set())
+        best_choice: Optional[Dict[str, Any]] = None
+        best_score = -1.0
+
+        for attempt_idx in range(max_attempts):
+            diag['retry_count'] = attempt_idx
             raw_candidates: List[Dict[str, Any]] = []
-            if intent['category'] == 'SCIENCE_SPACE':
-                raw_candidates.extend(search_nasa_images(
-                    queries,
-                    exclude_urls=used_urls,
-                    limit=8,
-                    intent=intent,
-                ))
-            raw_candidates.extend(search_wikimedia_commons(
-                queries,
-                prefer_portrait=prefer_portrait,
-                exclude_urls=used_urls,
-                limit=12,
-                intent=intent,
-            ))
+            diag['queries_tried'].extend(q for q in current_queries if q not in diag['queries_tried'])
+
+            try:
+                if attempt_idx == 0:
+                    if intent['category'] == 'SCIENCE_SPACE':
+                        diag['providers_tried'].append('NASA_IMAGES')
+                        raw_candidates.extend(search_nasa_images(
+                            current_queries, exclude_urls=seen_attempt_urls, limit=8, intent=intent, diagnostics=diag
+                        ))
+                    diag['providers_tried'].append('WIKIMEDIA_COMMONS')
+                    raw_candidates.extend(search_wikimedia_commons(
+                        current_queries, prefer_portrait=prefer_portrait, exclude_urls=seen_attempt_urls,
+                        limit=12, intent=intent, diagnostics=diag
+                    ))
+                elif attempt_idx == 1:
+                    diag['recovery_actions'].append('Alternate provider WIKIPEDIA_PAGEIMAGES + secondary query expansion')
+                    alt_queries = _generate_broadened_queries(current_queries, intent)
+                    diag['queries_tried'].extend(q for q in alt_queries if q not in diag['queries_tried'])
+                    diag['providers_tried'].append('WIKIPEDIA_PAGEIMAGES')
+                    raw_candidates.extend(search_wikipedia_pageimages(
+                        current_queries + alt_queries, prefer_portrait=prefer_portrait, exclude_urls=seen_attempt_urls,
+                        limit=8, intent=intent, diagnostics=diag
+                    ))
+                    if alt_queries:
+                        raw_candidates.extend(search_wikimedia_commons(
+                            alt_queries, prefer_portrait=prefer_portrait, exclude_urls=seen_attempt_urls,
+                            limit=12, intent=intent, diagnostics=diag
+                        ))
+                else:
+                    diag['recovery_actions'].append('Retry attempt 3: Openverse fallback + broadened anchor keywords')
+                    broad_queries = _generate_broadened_queries(current_queries, intent)
+                    diag['providers_tried'].append('OPENVERSE')
+                    raw_candidates.extend(search_openverse_images(
+                        broad_queries or current_queries, exclude_urls=seen_attempt_urls,
+                        limit=8, intent=intent, diagnostics=diag
+                    ))
+                    if not raw_candidates and broad_queries:
+                        raw_candidates.extend(search_wikimedia_commons(
+                            broad_queries, prefer_portrait=prefer_portrait, exclude_urls=seen_attempt_urls,
+                            limit=12, intent=intent, diagnostics=diag
+                        ))
+            except Exception as search_err:
+                logger.warning("Visual lookup attempt %d failed (%s)", attempt_idx + 1, sanitize_log_text(search_err))
+                diag['recovery_actions'].append(f"Attempt {attempt_idx + 1} provider exception: {sanitize_log_text(search_err, 120)}")
+                continue
+
+            # Exclude previously rejected asset IDs cleanly
+            raw_candidates = [
+                c for c in raw_candidates
+                if (c.get('asset_id') or compute_asset_id(c.get('source_name', ''), c.get('source_url', ''))) not in excl_ids
+            ]
             raw_candidates.sort(key=lambda c: c.get('pre_score', 0.0), reverse=True)
 
-            # Evaluate actual decoded pixels of top-ranked candidates & select highest valid score
-            evaluated: List[Dict[str, Any]] = []
-            best_choice: Optional[Dict[str, Any]] = None
-            best_score = -1.0
+            if not raw_candidates:
+                if not diag['last_error_code']:
+                    diag['last_error_code'] = 'EMPTY_SEARCH_RESULTS'
+                continue
 
+            evaluated: List[Dict[str, Any]] = []
             with httpx.Client(timeout=18.0, headers={'User-Agent': WIKIMEDIA_USER_AGENT}, follow_redirects=True) as dl_client:
-                for idx_c, cand in enumerate(raw_candidates[:5]):
+                for idx_c, cand in enumerate(raw_candidates[:6]):
                     if best_choice and idx_c >= 2 and best_score >= 92.0:
                         break
                     dl = _download_or_load_candidate(cand, cache_dir, http_client=dl_client)
                     if not dl:
+                        diag['rejected_reasons'].append('DOWNLOAD_FAILED')
+                        diag['last_error_code'] = 'DOWNLOAD_FAILED'
                         continue
+                    dl_id = dl.get('asset_id') or compute_asset_id(dl.get('asset_mode', ''), dl.get('source_url', ''), dl.get('sha256', ''))
+                    if dl_id in excl_ids or dl.get('source_url') in seen_attempt_urls:
+                        diag['rejected_reasons'].append('SAME_ASSET_REPEATED')
+                        diag['last_error_code'] = 'SAME_ASSET_REPEATED'
+                        continue
+
                     metrics = dl['metrics']
                     ahash = metrics['ahash']
-                    # Reject perceptual duplicate if very close to an already selected image in same video
                     if used_hashes and any(hamming_distance_hex(ahash, uh) <= 6 for uh in used_hashes):
+                        diag['rejected_reasons'].append('SAME_ASSET_REPEATED')
+                        diag['last_error_code'] = 'SAME_ASSET_REPEATED'
                         evaluated.append({
                             'commons_title': cand.get('commons_title'),
                             'source_url': cand['source_url'],
@@ -365,14 +735,18 @@ def resolve_scene_visual_asset(
                         'breakdown': scored.get('breakdown'),
                     }
                     evaluated.append(eval_entry)
-                    if not scored.get('rejected_reason') and scored['total_score'] > best_score:
+                    if scored.get('rejected_reason'):
+                        diag['rejected_reasons'].append(scored['rejected_reason'])
+                        continue
+                    if scored['total_score'] > best_score:
                         best_score = scored['total_score']
                         best_choice = {
                             **dl,
+                            'asset_id': dl_id,
                             'category': intent['category'],
                             'selection_score': scored['total_score'],
                             'score_breakdown': scored['breakdown'],
-                            'visual_search_query': cand.get('query', queries[0]),
+                            'visual_search_query': cand.get('query', current_queries[0]),
                             'candidates_evaluated_count': len(raw_candidates),
                             'top_candidates_evaluated': evaluated,
                         }
@@ -385,18 +759,25 @@ def resolve_scene_visual_asset(
                     used_hashes.add(best_choice['perceptual_hash'])
                 best_choice.pop('metrics', None)
                 return best_choice
-        except Exception as search_err:
-            logger.warning("Multi-source visual lookup unavailable (%s); falling back to local illustration.", search_err)
+
+            # Record why attempt failed before looping to recovery strategy
+            diag['recovery_actions'].append(f"Attempt {attempt_idx + 1} yielded no acceptable distinct asset; escalating recovery.")
+
+        if not allow_fallback_on_fail:
+            err_code = diag.get('last_error_code') or 'EMPTY_SEARCH_RESULTS'
+            raise RuntimeError(
+                f"{err_code}: Self-healing exhausted {max_attempts} attempts across {', '.join(dict.fromkeys(diag['providers_tried'])) or 'providers'} without a valid distinct replacement."
+            )
 
     # Intelligent Fallback: Local Symbolic Illustrator (explicitly labeled as illustration)
     w, h = (1080, 1920) if prefer_portrait else (1280, 720)
     target_dir = output_dir or cache_dir
     os.makedirs(target_dir, exist_ok=True)
-    digest = hashlib.sha256(f"{scene_number}:{visual_cue}:{narration}:{topic_title}".encode('utf-8')).hexdigest()[:16]
+    digest = hashlib.sha256(f"{scene_number}:{visual_cue}:{narration}:{topic_title}:{custom_query or ''}".encode('utf-8')).hexdigest()[:16]
     proc_path = os.path.join(target_dir, f"illustration_scene_{scene_number:02d}_{digest}.png")
     generate_symbolic_artwork(
         output_path=proc_path,
-        hint_text=f"{visual_cue} {narration} {topic_title}",
+        hint_text=f"{custom_query or ''} {visual_cue} {narration} {topic_title}",
         scene_number=scene_number,
         width=w,
         height=h,
@@ -404,12 +785,14 @@ def resolve_scene_visual_asset(
     metrics = _validate_image_bytes_or_file(proc_path)
     with open(proc_path, 'rb') as pf:
         file_sha = hashlib.sha256(pf.read()).hexdigest()
+    asset_id = compute_asset_id('LOCAL_GENERATED_ILLUSTRATION', '', file_sha)
     return {
+        'asset_id': asset_id,
         'asset_mode': 'LOCAL_GENERATED_ILLUSTRATION',
         'is_illustration': True,
         'category': intent['category'],
         'commons_title': f"Local Symbolic Illustration (Scene {scene_number})",
-        'description': f"Generated illustration for: {visual_cue[:120]}",
+        'description': f"Generated illustration for: {(custom_query or visual_cue)[:120]}",
         'source_url': '',
         'download_url': '',
         'description_url': '',

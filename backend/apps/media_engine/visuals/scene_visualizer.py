@@ -181,15 +181,18 @@ def generate_scene_card(
     artwork_path: Optional[str] = None,
     used_urls: Optional[Set[str]] = None,
     used_hashes: Optional[Set[str]] = None,
+    exclude_asset_ids: Optional[Set[str]] = None,
     force_offline: bool = False,
     custom_query: Optional[str] = None,
     category: Optional[str] = None,
     preset_asset_meta: Optional[Dict[str, Any]] = None,
+    allow_fallback_on_fail: bool = True,
+    diagnostics: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Renders a full-screen visual scene composition using intelligent free-source image
-    selection (Wikimedia Commons / NASA / local labeled illustration), smart subject crop,
-    shaped Hindi/English overlays, and transparent HUD layer for FFmpeg motion assembly.
+    selection (Wikimedia Commons / Wikipedia / NASA / Openverse / local illustration),
+    smart subject crop, shaped Hindi/English overlays, and transparent HUD layer.
     """
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     width, height = (1080, 1920) if format_type.upper() == 'SHORTS' else (1280, 720)
@@ -207,10 +210,13 @@ def generate_scene_card(
             output_dir=os.path.join(os.path.dirname(os.path.abspath(output_path)), 'assets'),
             used_urls=used_urls,
             used_hashes=used_hashes,
+            exclude_asset_ids=exclude_asset_ids,
             force_offline=force_offline,
             custom_query=custom_query,
             category=category,
             total_scenes=total_scenes,
+            allow_fallback_on_fail=allow_fallback_on_fail,
+            diagnostics=diagnostics,
         )
         resolved_art_path = asset_meta['local_path']
 

@@ -409,3 +409,374 @@ class TestVisualPreviewAndSceneReplaceWorkflow:
         assert self.draft.video_file_hash == 'abc123existinghash'
         assert self.sv.full_script_text == orig_full_text
         assert self.sv.word_count == orig_word_count
+
+
+@pytest.mark.django_db
+class TestSelfHealingVisualReplacementEngine:
+    """
+    Comprehensive regression & local-media integration suite covering error detection,
+    bounded 3-retry self-healing recovery, contact-sheet consistency, atomic rollback,
+    idempotency, and all four domain categories.
+    """
+
+    def setup_method(self):
+        self.client = APIClient()
+        self.org = Organization.objects.create(name='SelfHeal Org', slug='selfheal-org')
+        self.channel = YouTubeChannel.objects.create(
+            organization=self.org,
+            channel_id='UC_SELFHEAL_1',
+            title='SelfHeal Studio',
+        )
+        self.draft = VideoDraft.objects.create(
+            organization=self.org,
+            channel=self.channel,
+            title='How Neural Networks & Ancient Observatories Work',
+            script='Scene 1 intro. Scene 2 main artifact.',
+            status='PENDING_APPROVAL',
+            video_file_path=r'E:\Youtube AI\media\keep_existing.mp4',
+            video_file_hash='keepexistinghash123',
+        )
+        self.sv = ScriptVersion.objects.create(
+            organization=self.org,
+            draft=self.draft,
+            version_number=1,
+            title=self.draft.title,
+            language='en',
+            format='SHORTS',
+            hook='Visual precision hook',
+            storyline='Visual intelligence storyline',
+            scene_breakdown=[
+                {'scene_number': 1, 'visual_cue': 'Silicon wafer chip macro', 'audio_narration': 'Chips compute matrices.', 'duration_sec': 6},
+                {'scene_number': 2, 'visual_cue': 'Jantar Mantar astronomical observatory', 'audio_narration': 'Ancient astronomers measured stars.', 'duration_sec': 6},
+            ],
+            full_script_text='Chips compute matrices. Ancient astronomers measured stars.',
+            call_to_action='Follow for more.',
+            quality_status='PENDING_APPROVAL',
+        )
+
+    @staticmethod
+    def _make_png_bytes(seed: int, width: int = 900, height: int = 1200) -> bytes:
+        import io
+        im = Image.new("RGB", (width, height), ((seed * 47) % 180 + 30, (seed * 73) % 160 + 40, (seed * 29) % 150 + 50))
+        draw = ImageDraw.Draw(im)
+        for i in range(0, width, 45):
+            draw.rectangle([(i, (i * (seed + 2)) % (height - 120)), (i + 35, ((i * (seed + 2)) % (height - 120)) + 110)], fill=(250 - (i % 140), 210, 90 + (seed * 20) % 140))
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return buf.getvalue()
+
+    def test_error_registry_sanitization_and_query_distillation(self):
+        from apps.media_engine.visuals.error_registry import VISUAL_ERROR_REGISTRY, sanitize_log_text
+        from apps.media_engine.visuals.visual_intelligence import distill_search_queries
+
+        expected_codes = {
+            'BUTTON_UNRESPONSIVE', 'API_REQUEST_FAILURE', 'REQUEST_TIMEOUT',
+            'INVALID_CUSTOM_QUERY', 'EMPTY_SEARCH_RESULTS', 'IRRELEVANT_IMAGE',
+            'SAME_ASSET_REPEATED', 'DUPLICATE_ACROSS_SCENES', 'DOWNLOAD_FAILED',
+            'CORRUPT_IMAGE', 'MISSING_ASSET_FILE', 'UNSUPPORTED_FORMAT',
+            'LOW_RESOLUTION', 'INVALID_LICENSE', 'DB_PERSISTENCE_FAILURE',
+            'STALE_CONTACT_SHEET', 'FRONTEND_STATE_MISMATCH', 'RENDERING_FAILURE',
+            'WORKER_FAILURE', 'NETWORK_INTERRUPTION', 'PROVIDER_RATE_LIMIT',
+        }
+        assert expected_codes.issubset(set(VISUAL_ERROR_REGISTRY.keys()))
+
+        redacted = sanitize_log_text("Authorization: Bearer ya29.secretToken1234567890 api_key=abc999")
+        assert 'ya29.secretToken1234567890' not in redacted
+        assert 'abc999' not in redacted
+
+        # Invalid query raises INVALID_CUSTOM_QUERY cleanly
+        with pytest.raises(ValueError, match="INVALID_CUSTOM_QUERY"):
+            distill_search_queries("   --- !!!   ")
+
+        # Prompt-style queries distill into clean searchable keywords + negative filters across 4 categories
+        d_dev = distill_search_queries("Kedarnath temple majestic aerial view, Himalayan mountains, sunrise, no foreground people")
+        assert any('kedarnath' in q.lower() for q in d_dev['queries'])
+        assert 'people' in d_dev['negative_hints']
+
+        d_tech = distill_search_queries("Nvidia GPU datacenter server rack with optical fiber, crisp 4k studio look")
+        assert any('nvidia' in q.lower() or 'gpu' in q.lower() for q in d_tech['queries'])
+
+        d_sci = distill_search_queries("James Webb Space Telescope pillars of creation nebula high quality")
+        assert any('webb' in q.lower() or 'nebula' in q.lower() for q in d_sci['queries'])
+
+        d_hist = distill_search_queries("Mohenjo-daro Indus Valley bronze dancing girl sculpture, museum view")
+        assert any('mohenjo' in q.lower() or 'indus' in q.lower() for q in d_hist['queries'])
+
+    def test_replace_recovers_from_same_asset_empty_results_timeout_and_ratelimit(self, tmp_path):
+        import httpx
+        from apps.media_engine.models import VisualOperation
+        from apps.media_engine.video.ffmpeg_assembler import preview_draft_visuals
+
+        out_dir = str(tmp_path / "preview")
+        initial = preview_draft_visuals(str(self.draft.id), output_dir=out_dir, force_offline_visuals=True)
+        prev_cs_hash = initial['contact_sheet_hash']
+
+        # Inject an existing online URL onto Scene 2 so replacement must strictly exclude it
+        self.sv.refresh_from_db()
+        scenes = list(self.sv.scene_breakdown)
+        old_url = "https://upload.wikimedia.org/wikipedia/commons/old/unchanged.png"
+        scenes[1]['selected_visual_asset'] = {
+            **scenes[1]['selected_visual_asset'],
+            'asset_mode': 'WIKIMEDIA_COMMONS',
+            'source_url': old_url,
+            'download_url': old_url,
+            'asset_id': 'oldasset00000002',
+            'perceptual_hash': 'ffffffff00000000',
+            'artist': 'Original Artist',
+            'license': 'CC BY 4.0',
+        }
+        self.sv.scene_breakdown = scenes
+        self.sv.save(update_fields=['scene_breakdown'])
+
+        new_url = "https://upload.wikimedia.org/wikipedia/commons/new/jantar_mantar_sunrise.png"
+        good_png = self._make_png_bytes(seed=7)
+        corrupt_url = "https://upload.wikimedia.org/wikipedia/commons/bad/corrupt.png"
+
+        wm_calls = {'count': 0}
+
+        def fake_wikimedia(queries, prefer_portrait=False, exclude_urls=None, limit=12, intent=None, diagnostics=None):
+            wm_calls['count'] += 1
+            if wm_calls['count'] == 1:
+                # Attempt 1 simulates rate limit + empty/corrupt result + repeated same asset
+                if diagnostics is not None:
+                    diagnostics['last_error_code'] = 'PROVIDER_RATE_LIMIT'
+                    diagnostics.setdefault('recovery_actions', []).append('Simulated HTTP 429 Retry-After backoff')
+                return [
+                    # Should be excluded automatically because matches old_url / oldasset00000002
+                    {
+                        'source_name': 'WIKIMEDIA_COMMONS', 'asset_id': 'oldasset00000002',
+                        'commons_title': 'File:Unchanged.png', 'description': 'Old scene image',
+                        'source_url': old_url, 'download_url': old_url,
+                        'license': 'CC BY 4.0', 'artist': 'Original Artist', 'width': 1000, 'height': 1400,
+                        'mime': 'image/png', 'query': queries[0], 'query_index': 0, 'pre_score': 99.0,
+                    },
+                    # Corrupt bytes candidate
+                    {
+                        'source_name': 'WIKIMEDIA_COMMONS', 'asset_id': 'corruptasset0009',
+                        'commons_title': 'File:Jantar Mantar corrupt.png', 'description': 'Corrupt file',
+                        'source_url': corrupt_url, 'download_url': corrupt_url,
+                        'license': 'CC0', 'artist': 'Test', 'width': 1000, 'height': 1400,
+                        'mime': 'image/png', 'query': queries[0], 'query_index': 0, 'pre_score': 90.0,
+                    },
+                ]
+            return []
+
+        def fake_wikipedia(queries, prefer_portrait=False, exclude_urls=None, limit=8, intent=None, diagnostics=None):
+            # Attempt 2 (alternate provider recovery) supplies a fresh valid candidate
+            return [{
+                'source_name': 'WIKIPEDIA_PAGEIMAGES',
+                'asset_id': 'newasset88887777',
+                'commons_title': 'File:Jantar Mantar Delhi Astronomical Observatory Sunrise.png',
+                'description': 'Historical Jantar Mantar sunrise view in Delhi',
+                'source_url': new_url,
+                'download_url': new_url,
+                'license': 'CC BY-SA 4.0',
+                'artist': 'Archival Photographer',
+                'width': 900,
+                'height': 1200,
+                'mime': 'image/png',
+                'query': queries[0],
+                'query_index': 0,
+                'pre_score': 95.0,
+            }]
+
+        def fake_download(cand, cache_dir, http_client=None):
+            if cand['source_url'] == corrupt_url:
+                return None  # Simulated corrupt/failed download
+            if cand['source_url'] == new_url:
+                import tempfile
+                tmp_dl = os.path.join(cache_dir, 'mock_new_jantar.png')
+                with open(tmp_dl, 'wb') as f:
+                    f.write(good_png)
+                metrics = compute_image_metrics(tmp_dl)
+                return {
+                    'asset_id': cand['asset_id'], 'asset_mode': cand['source_name'],
+                    'commons_title': cand['commons_title'], 'description': cand['description'],
+                    'source_url': new_url, 'download_url': new_url, 'description_url': new_url,
+                    'license': 'CC BY-SA 4.0', 'artist': 'Archival Photographer',
+                    'query': cand['query'], 'sha256': 'newsha256', 'perceptual_hash': metrics['ahash'],
+                    'is_illustration': False, 'local_path': tmp_dl, 'cached': False,
+                    'metrics': metrics, 'width': metrics['width'], 'height': metrics['height'],
+                }
+            raise httpx.TimeoutException("Timed out")
+
+        with (
+            patch('apps.media_engine.visuals.asset_resolver.search_wikimedia_commons', side_effect=fake_wikimedia),
+            patch('apps.media_engine.visuals.asset_resolver.search_wikipedia_pageimages', side_effect=fake_wikipedia),
+            patch('apps.media_engine.visuals.asset_resolver._download_or_load_candidate', side_effect=fake_download),
+        ):
+            res = update_draft_scene_visual(
+                draft_id=str(self.draft.id),
+                action='replace',
+                scene_number=2,
+                custom_query='Jantar Mantar observatory majestic sunrise, detailed historical architecture, no foreground people',
+                output_dir=out_dir,
+                force_offline_visuals=False,
+                idempotency_key='idem-test-jantar-001',
+            )
+
+        assert res['operation_status'] == 'COMPLETED'
+        assert res['previous_asset_id'] == 'oldasset00000002'
+        assert res['new_asset_id'] != res['previous_asset_id']
+        assert res['contact_sheet_hash'] != prev_cs_hash
+        assert res['contact_sheet_version'] >= 2
+        assert os.path.exists(res['contact_sheet_path'])
+        updated_s2 = res['visual_assets'][1]
+        assert updated_s2['license'] == 'CC BY-SA 4.0'
+        assert updated_s2['artist'] == 'Archival Photographer'
+        assert updated_s2['custom_visual_query'].startswith('Jantar Mantar observatory')
+
+        # Duplicate click with same idempotency key returns identical verified result without re-mutating
+        dup_res = update_draft_scene_visual(
+            draft_id=str(self.draft.id),
+            action='replace',
+            scene_number=2,
+            custom_query='Jantar Mantar observatory majestic sunrise, detailed historical architecture, no foreground people',
+            output_dir=out_dir,
+            force_offline_visuals=False,
+            idempotency_key='idem-test-jantar-001',
+        )
+        assert dup_res['operation_id'] == res['operation_id']
+        assert dup_res['contact_sheet_version'] == res['contact_sheet_version']
+
+        op = VisualOperation.objects.get(id=res['operation_id'])
+        assert op.status == 'COMPLETED'
+        assert op.retry_count >= 1
+        assert len(op.recovery_actions) >= 1
+
+        # Authoritative safety invariants
+        self.draft.refresh_from_db()
+        assert self.draft.status == 'PENDING_APPROVAL'
+        assert self.draft.video_file_hash == 'keepexistinghash123'
+
+    def test_exhaustion_db_failure_and_contact_sheet_failure_rollback(self, tmp_path):
+        from apps.media_engine.models import VisualOperation
+        from apps.media_engine.services.visual_replacement_service import VisualOperationError
+        from apps.media_engine.video.ffmpeg_assembler import preview_draft_visuals
+
+        out_dir = str(tmp_path / "preview_rb")
+        preview_draft_visuals(str(self.draft.id), output_dir=out_dir, force_offline_visuals=True)
+        cs_file = os.path.join(out_dir, f"{self.draft.id}_contact_sheet.png")
+        s1_file = os.path.join(out_dir, "preview_scene_01.png")
+        with open(cs_file, 'rb') as f:
+            orig_cs_bytes = f.read()
+        with open(s1_file, 'rb') as f:
+            orig_s1_bytes = f.read()
+
+        # 1. Exhaustion (all providers return zero results on explicit replace -> NEEDS_MANUAL_ACTION)
+        with (
+            patch('apps.media_engine.visuals.asset_resolver.search_wikimedia_commons', return_value=[]),
+            patch('apps.media_engine.visuals.asset_resolver.search_wikipedia_pageimages', return_value=[]),
+            patch('apps.media_engine.visuals.asset_resolver.search_openverse_images', return_value=[]),
+        ):
+            res = self.client.post(
+                reverse('media_visuals_scene_action'),
+                {
+                    'draft_id': str(self.draft.id),
+                    'action': 'replace',
+                    'scene_number': 1,
+                    'custom_query': 'ultra rare unknown artifact xyz',
+                    'force_offline_visuals': False,
+                },
+                format='json',
+            )
+            assert res.status_code == 422
+            data = res.json()
+            assert data['error_code'] == 'EMPTY_SEARCH_RESULTS'
+            assert data['operation_status'] == 'NEEDS_MANUAL_ACTION'
+            assert data['retry_count'] >= 1
+            assert data['manual_action_hint']
+
+        # 2. Simulated DB / contact-sheet failure triggers full rollback of PNG & contact sheet
+        with patch('apps.media_engine.services.visual_replacement_service.create_contact_sheet', side_effect=RuntimeError("Contact sheet encoder crashed")):
+            with pytest.raises(VisualOperationError):
+                update_draft_scene_visual(
+                    draft_id=str(self.draft.id),
+                    action='regenerate',
+                    scene_number=1,
+                    output_dir=out_dir,
+                    force_offline_visuals=True,
+                )
+
+        with open(cs_file, 'rb') as f:
+            assert f.read() == orig_cs_bytes
+        with open(s1_file, 'rb') as f:
+            assert f.read() == orig_s1_bytes
+
+        # 3. Stale/missing contact sheet self-heals via /api/v1/media/visuals/state/
+        os.remove(cs_file)
+        from apps.media_engine.services.visual_replacement_service import get_authoritative_draft_visual_state
+        healed = get_authoritative_draft_visual_state(str(self.draft.id), output_dir=out_dir)
+        assert healed['contact_sheet_hash']
+        assert os.path.exists(cs_file)
+
+        # 4. Audit operations endpoint preserves tenant security when unauthenticated (DEBUG=False) and exposes diagnostics for org members
+        anon_ops = self.client.get(reverse('media_visuals_operations'), {'draft': str(self.draft.id)})
+        assert anon_ops.status_code == status.HTTP_200_OK
+        assert anon_ops.json() == []
+
+        user = User.objects.create_user(username='diag_user', password='pw')
+        Membership.objects.create(user=user, organization=self.org, role='OWNER')
+        self.client.force_authenticate(user=user)
+        ops_res = self.client.get(reverse('media_visuals_operations'), {'draft': str(self.draft.id)})
+        assert ops_res.status_code == status.HTTP_200_OK
+        assert len(ops_res.json()) >= 2
+        assert any(o['status'] in ('NEEDS_MANUAL_ACTION', 'FAILED') for o in ops_res.json())
+
+        other_org = Organization.objects.create(name='Other Org', slug='other-org-diag')
+        other_user = User.objects.create_user(username='other_diag_user', password='pw')
+        Membership.objects.create(user=other_user, organization=other_org, role='OWNER')
+        self.client.force_authenticate(user=other_user)
+        cross_ops = self.client.get(reverse('media_visuals_operations'), {'draft': str(self.draft.id)})
+        assert cross_ops.status_code == status.HTTP_200_OK
+        assert cross_ops.json() == []
+
+    def test_four_categories_replace_integration_preserves_contract(self, tmp_path):
+        """Verifies real local Pillow/HUD composition & Replace contract across 4 categories."""
+        from apps.media_engine.video.ffmpeg_assembler import preview_draft_visuals
+
+        categories = [
+            ("Hindu Devotional", "भगवान शिव का त्रिशूल", "Shiva Trishul temple bronze", "Trishul trident India"),
+            ("Technology", "How Modern GPUs Compute AI", "NVIDIA silicon GPU processor chip", "Computer motherboard hardware"),
+            ("Science & Space", "James Webb Deep Space Images", "JWST Carina nebula stars NASA", "Andromeda galaxy telescope"),
+            ("History & Geography", "Mohenjo-daro Indus Valley Ruins", "Indus Valley Mohenjo-daro ruins", "Great Bath Mohenjo-daro"),
+        ]
+        for idx, (label, title, cue1, q2) in enumerate(categories):
+            draft = VideoDraft.objects.create(
+                organization=self.org,
+                channel=self.channel,
+                title=title,
+                script=f"{label} narration.",
+                status='PENDING_APPROVAL',
+            )
+            ScriptVersion.objects.create(
+                organization=self.org,
+                draft=draft,
+                version_number=1,
+                title=title,
+                language='en',
+                format='LONG_FORM',
+                hook=label,
+                storyline=label,
+                scene_breakdown=[
+                    {'scene_number': 1, 'visual_cue': cue1, 'audio_narration': f"{label} scene one.", 'duration_sec': 5},
+                ],
+                full_script_text=f"{label} scene one.",
+                call_to_action='Subscribe.',
+                quality_status='PENDING_APPROVAL',
+            )
+            cat_dir = str(tmp_path / f"cat_{idx}")
+            preview_draft_visuals(str(draft.id), output_dir=cat_dir, force_offline_visuals=True)
+            rep = update_draft_scene_visual(
+                draft_id=str(draft.id),
+                action='replace',
+                scene_number=1,
+                custom_query=q2,
+                output_dir=cat_dir,
+                force_offline_visuals=True,
+            )
+            assert rep['operation_status'] == 'COMPLETED'
+            assert rep['visual_quality_report']['overall_passed'] is True
+            assert os.path.exists(rep['contact_sheet_path'])
+            draft.refresh_from_db()
+            assert draft.status == 'PENDING_APPROVAL'
