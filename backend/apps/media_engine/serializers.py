@@ -54,4 +54,5 @@ class SceneVisualActionRequestSerializer(serializers.Serializer):
     custom_query = serializers.CharField(max_length=255, required=False, allow_blank=True, allow_null=True)
     force_offline_visuals = serializers.BooleanField(default=False)
     idempotency_key = serializers.CharField(max_length=128, required=False, allow_blank=True, allow_null=True)
+    verified_subject = serializers.CharField(max_length=255, required=False, allow_blank=True, allow_null=True)
 

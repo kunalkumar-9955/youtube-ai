@@ -2,7 +2,7 @@ import logging
 import os
 import re
 from typing import Any, Dict, Optional, Set
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 from .asset_resolver import resolve_scene_visual_asset
 from .thumbnail_generator import draw_shaped_text_region, get_font, wrap_text
@@ -198,6 +198,68 @@ def _compute_salient_centering(rgb_img: Image.Image) -> tuple[float, float]:
     return (0.5, 0.30)
 
 
+def _compose_subject_preserving_background(
+    raw_rgb: Image.Image,
+    bg_w: int,
+    bg_h: int,
+    *,
+    subject_type: str = '',
+) -> Image.Image:
+    """
+    Renders a background image into (bg_w, bg_h) without cropping critical subject edges.
+    Uses ambient blurred framing + contained centering whenever aspect-ratio crop loss exceeds
+    22% (e.g., horizontal/square photos inside 9:16 Shorts) or for isolated OBJECT/ARTWORK frames,
+    keeping prongs, drum cords, heads, and paintings completely intact inside the HUD-safe zone.
+    """
+    src_w, src_h = max(raw_rgb.width, 1), max(raw_rgb.height, 1)
+    src_ratio = src_w / float(src_h)
+    target_ratio = bg_w / float(bg_h)
+    keep_frac = (target_ratio / src_ratio) if src_ratio > target_ratio else (src_ratio / target_ratio)
+    crop_loss = 1.0 - keep_frac
+    preserve_subject = (crop_loss > 0.22) or (subject_type.upper() in ('OBJECT', 'ARTWORK'))
+
+    if not preserve_subject:
+        centering = _compute_salient_centering(raw_rgb)
+        return ImageOps.fit(raw_rgb, (bg_w, bg_h), method=Image.Resampling.LANCZOS, centering=centering)
+
+    # Ambient blurred atmospheric canvas matching source palette
+    backdrop = ImageOps.fit(raw_rgb, (bg_w, bg_h), method=Image.Resampling.BILINEAR)
+    backdrop = backdrop.filter(ImageFilter.GaussianBlur(radius=34))
+    backdrop = ImageEnhance.Brightness(backdrop).enhance(0.42).convert("RGBA")
+
+    is_shorts = bg_h > bg_w
+    if is_shorts:
+        safe_box = (bg_w - 48, int(bg_h * 0.67))
+        center_y = int(bg_h * 0.465)
+    else:
+        safe_box = (int(bg_w * 0.88), int(bg_h * 0.68))
+        center_y = int(bg_h * 0.43)
+
+    contained = ImageOps.contain(raw_rgb, safe_box, method=Image.Resampling.LANCZOS).convert("RGBA")
+    cw, ch = contained.size
+    paste_x = (bg_w - cw) // 2
+    paste_y = max(int(bg_h * 0.115), min(center_y - ch // 2, int(bg_h * 0.80) - ch))
+
+    # Subtle framing matte & warm accent border so isolated subjects read clearly
+    shadow = Image.new("RGBA", (bg_w, bg_h), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(shadow)
+    sdraw.rectangle(
+        [(paste_x - 8, paste_y - 8), (paste_x + cw + 8, paste_y + ch + 8)],
+        fill=(6, 8, 14, 150),
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=12))
+    backdrop = Image.alpha_composite(backdrop, shadow)
+    backdrop.paste(contained, (paste_x, paste_y))
+
+    bdraw = ImageDraw.Draw(backdrop)
+    bdraw.rectangle(
+        [(paste_x - 2, paste_y - 2), (paste_x + cw + 1, paste_y + ch + 1)],
+        outline=(220, 185, 110, 160),
+        width=2,
+    )
+    return backdrop.convert("RGB")
+
+
 def generate_scene_card(
     scene_number: int,
     total_scenes: int,
@@ -257,8 +319,12 @@ def generate_scene_card(
 
     with Image.open(resolved_art_path) as raw_im:
         raw_rgb = raw_im.convert("RGB")
-        centering = _compute_salient_centering(raw_rgb)
-        fitted_bg = ImageOps.fit(raw_rgb, (bg_w, bg_h), method=Image.Resampling.LANCZOS, centering=centering)
+        fitted_bg = _compose_subject_preserving_background(
+            raw_rgb,
+            bg_w,
+            bg_h,
+            subject_type=str(asset_meta.get('subject_type') or ''),
+        )
         fitted_bg.save(bg_fitted_path, quality=95)
         preview_bg = fitted_bg.resize((width, height), Image.Resampling.LANCZOS).convert("RGBA")
 

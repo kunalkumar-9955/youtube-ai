@@ -518,7 +518,7 @@ def preview_draft_visuals(
 
     if progress_callback:
         progress_callback(92, 'composing_contact_sheet')
-    report = validate_scene_visuals(rendered_scenes, topic_title=draft.title)
+    report = validate_scene_visuals(rendered_scenes, topic_title=draft.title, allow_manual_review=True)
     attribution = build_attribution_report(rendered_scenes, draft_id=str(draft.id), topic_title=draft.title)
     import json as _json
     attr_path = os.path.join(output_dir, f"{draft.id}_attribution_report.json")
@@ -526,10 +526,19 @@ def preview_draft_visuals(
         _json.dump(attribution, af, ensure_ascii=False, indent=2)
 
     contact_sheet_path = os.path.join(output_dir, f"{draft.id}_contact_sheet.png")
+    def _short_sem(st: str) -> str:
+        return {
+            'VERIFIED_BY_HUMAN': 'HUMAN_OK',
+            'VERIFIED_BY_VISION_AI': 'VISION_OK',
+            'NEEDS_MANUAL_REVIEW': 'REVIEW_REQ',
+            'OFFLINE_ILLUSTRATION': 'OFFLINE_OK',
+            'REJECTED': 'REJECTED',
+        }.get(str(st or ''), str(st or 'REVIEW')[:10])
+
     create_contact_sheet(
         [va['composed_frame_path'] for va in visual_assets_report],
         contact_sheet_path,
-        labels=[f"S{va['scene_number']}: {va.get('asset_mode', '')[:10]} ({int(round(va.get('semantic_score') or va.get('selection_score', 0)))}sem)" for va in visual_assets_report],
+        labels=[f"S{va['scene_number']}: {_short_sem(va.get('semantic_status', ''))} ({int(round(va.get('semantic_score') or 0))})" for va in visual_assets_report],
         cols=4,
     )
     cs_hash = calculate_file_sha256(contact_sheet_path)
@@ -596,6 +605,7 @@ def update_draft_scene_visual(
     output_dir: Optional[str] = None,
     force_offline_visuals: bool = False,
     idempotency_key: Optional[str] = None,
+    verified_subject: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Delegates single-scene visual replacement, regeneration, or batch acceptance
@@ -611,4 +621,5 @@ def update_draft_scene_visual(
         output_dir=output_dir,
         force_offline_visuals=force_offline_visuals,
         idempotency_key=idempotency_key,
+        verified_subject=verified_subject,
     )

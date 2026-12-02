@@ -113,8 +113,15 @@ def _rebuild_and_verify_contact_sheet(
                 meta.get('asset_mode', ''), meta.get('source_url', ''), meta.get('sha256', '')
             )
         composed_paths.append(sp)
+        sem_short = {
+            'VERIFIED_BY_HUMAN': 'HUMAN_OK',
+            'VERIFIED_BY_VISION_AI': 'VISION_OK',
+            'NEEDS_MANUAL_REVIEW': 'REVIEW_REQ',
+            'OFFLINE_ILLUSTRATION': 'OFFLINE_OK',
+            'REJECTED': 'REJECTED',
+        }.get(str(meta.get('semantic_status') or ''), str(meta.get('semantic_status') or 'REVIEW')[:10])
         labels.append(
-            f"S{sn} v{meta.get('asset_version', 1)}: {str(meta.get('asset_mode', ''))[:9]} ({int(round(meta.get('selection_score', 0)))}pt)"
+            f"S{sn} v{meta.get('asset_version', 1)}: {sem_short} ({int(round(meta.get('semantic_score') or 0))})"
         )
         rendered_for_report.append({'scene_number': sn, 'image_path': sp, 'asset_metadata': meta})
         visual_assets_report.append({
@@ -125,7 +132,7 @@ def _rebuild_and_verify_contact_sheet(
             **meta,
         })
 
-    report = validate_scene_visuals(rendered_for_report, topic_title=topic_title)
+    report = validate_scene_visuals(rendered_for_report, topic_title=topic_title, allow_manual_review=True)
     contact_sheet_path = os.path.join(output_dir, f"{draft_id}_contact_sheet.png")
     fd, tmp_cs_path = tempfile.mkstemp(prefix=f"{draft_id}_cs_", suffix=".png", dir=output_dir)
     os.close(fd)
@@ -263,7 +270,7 @@ def get_authoritative_draft_visual_state(draft_id: str, output_dir: Optional[str
         report = rebuilt['visual_quality_report']
         visual_assets = rebuilt['visual_assets']
     else:
-        report = validate_scene_visuals(rendered_for_report, topic_title=draft.title)
+        report = validate_scene_visuals(rendered_for_report, topic_title=draft.title, allow_manual_review=True)
 
     attribution = build_attribution_report(rendered_for_report, draft_id=str(draft.id), topic_title=draft.title)
     return {
@@ -289,6 +296,7 @@ def execute_scene_visual_operation(
     output_dir: Optional[str] = None,
     force_offline_visuals: bool = False,
     idempotency_key: Optional[str] = None,
+    verified_subject: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Implements the Universal Scene Replacement Contract cleanly and atomically:
@@ -331,17 +339,52 @@ def execute_scene_visual_operation(
     if not script_ver or not script_ver.scene_breakdown:
         return preview_draft_visuals(draft_id, output_dir=out_dir, force_offline_visuals=force_offline_visuals)
 
+    def _promote_human_verified(sc_obj: Dict[str, Any], confirmed_subject: Optional[str]) -> None:
+        meta = dict(sc_obj.get('selected_visual_asset') or {})
+        if meta.get('semantic_status') == 'REJECTED':
+            raise VisualOperationError(
+                'IRRELEVANT_IMAGE',
+                f"Scene {sc_obj.get('scene_number')} failed hard semantic/license validation and cannot be accepted. Replace it first.",
+                http_status=400,
+            )
+        subj_note = (confirmed_subject or '').strip()
+        existing_actual = str(meta.get('actual_detected_subject') or '')
+        if not subj_note:
+            if existing_actual and not existing_actual.lower().startswith('unverified'):
+                subj_note = existing_actual
+            else:
+                subj_note = f"Human visual inspection confirmed: {meta.get('required_subject') or meta.get('object_name') or meta.get('commons_title') or 'scene asset'}"
+        sc_obj['visual_accepted'] = True
+        if meta:
+            sem_score = max(float(meta.get('semantic_score') or 0.0), 92.0)
+            vis_score = float(meta.get('visual_quality_score') or 80.0)
+            meta['visually_verified'] = True
+            meta['semantic_passed'] = True
+            meta['semantic_status'] = 'VERIFIED_BY_HUMAN'
+            meta['verification_mode'] = 'HUMAN_PIXEL_INSPECTION'
+            meta['actual_detected_subject'] = subj_note
+            meta['semantic_score'] = round(sem_score, 2)
+            meta['selection_score'] = round(sem_score * 0.65 + vis_score * 0.35, 2)
+            meta['rejection_reason'] = None
+            meta['verification_reason'] = f"Verified by human pixel inspection: {subj_note}."
+            sc_obj['selected_visual_asset'] = meta
+
     if action in ('accept_all', 'accept_scene'):
         scenes_data = copy.deepcopy(list(script_ver.scene_breakdown))
         if action == 'accept_scene':
             if not scene_number:
                 raise VisualOperationError('API_REQUEST_FAILURE', 'scene_number is required for accept_scene.', http_status=400)
+            found_scene = False
             for sc in scenes_data:
                 if int(sc.get('scene_number', 0)) == scene_number:
-                    sc['visual_accepted'] = True
+                    _promote_human_verified(sc, verified_subject)
+                    found_scene = True
+                    break
+            if not found_scene:
+                raise VisualOperationError('MISSING_ASSET_FILE', f'Scene {scene_number} not found.', http_status=404)
         else:
             for sc in scenes_data:
-                sc['visual_accepted'] = True
+                _promote_human_verified(sc, None)
         script_ver.scene_breakdown = scenes_data
         script_ver.save(update_fields=['scene_breakdown', 'updated_at'])
 
@@ -357,7 +400,8 @@ def execute_scene_visual_operation(
         op = VisualOperation.objects.create(
             organization=draft.organization,
             draft=draft,
-            action='accept_all',
+            scene_number=scene_number if action == 'accept_scene' else None,
+            action=action,
             idempotency_key=clean_idem,
             status='COMPLETED',
             contact_sheet_hash=rebuilt['contact_sheet_hash'],

@@ -352,6 +352,7 @@ class SceneVisualActionView(APIView):
                 custom_query=data.get('custom_query'),
                 force_offline_visuals=data.get('force_offline_visuals', False),
                 idempotency_key=data.get('idempotency_key'),
+                verified_subject=data.get('verified_subject'),
             )
             return Response(res, status=status.HTTP_200_OK)
         except VisualOperationError as op_err:

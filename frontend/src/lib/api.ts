@@ -659,6 +659,7 @@ export async function updateSceneVisualAction(params: {
   custom_query?: string;
   force_offline_visuals?: boolean;
   idempotency_key?: string;
+  verified_subject?: string;
 }, signal?: AbortSignal): Promise<any> {
   const res = await fetchWithTimeout(`${API_BASE}/media/visuals/scene-action/`, {
     method: 'POST',

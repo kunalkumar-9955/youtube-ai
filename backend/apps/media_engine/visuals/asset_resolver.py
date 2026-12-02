@@ -289,7 +289,7 @@ def _build_commons_candidate(
     if requirement is not None:
         sem = evaluate_candidate_semantic_accuracy(cand, requirement)
         cand['pre_semantic'] = sem
-        if not sem['semantic_passed']:
+        if not (sem.get('semantic_passed') or sem.get('metadata_passed')):
             if diagnostics is not None:
                 code = str(sem.get('rejection_reason') or 'IRRELEVANT_IMAGE').split(':', 1)[0]
                 diagnostics['rejected_reasons'].append(code)
@@ -531,7 +531,7 @@ def search_openverse_images(
                 }
                 if requirement is not None:
                     sem = evaluate_candidate_semantic_accuracy(cand, requirement)
-                    if not sem['semantic_passed']:
+                    if not (sem.get('semantic_passed') or sem.get('metadata_passed')):
                         continue
                     qual = evaluate_candidate_visual_quality(cand, metrics=None, format_type='LONG_FORM')
                     cand['pre_score'] = round(sem['semantic_score'] * 0.7 + qual['visual_quality_score'] * 0.3, 2)
@@ -602,7 +602,7 @@ def search_nasa_images(
                 }
                 if requirement is not None:
                     sem = evaluate_candidate_semantic_accuracy(cand, requirement)
-                    if not sem['semantic_passed']:
+                    if not (sem.get('semantic_passed') or sem.get('metadata_passed')):
                         continue
                     cand['pre_score'] = round(sem['semantic_score'] * 0.7 + 25.0, 2)
                 else:
@@ -876,7 +876,8 @@ def resolve_scene_visual_asset(
                         requirement,
                         local_image_path=dl.get('local_path'),
                     )
-                    if not sem['semantic_passed']:
+                    is_candidate_eligible = bool(sem.get('semantic_passed') or sem.get('metadata_passed'))
+                    if not is_candidate_eligible:
                         rej_code = str(sem.get('rejection_reason') or 'IRRELEVANT_IMAGE').split(':', 1)[0]
                         diag['rejected_reasons'].append(rej_code)
                         diag['last_error_code'] = rej_code if sem.get('semantic_status') != 'NEEDS_MANUAL_REVIEW' else 'NEEDS_MANUAL_REVIEW'
@@ -885,14 +886,16 @@ def resolve_scene_visual_asset(
                             'source_url': cand['source_url'],
                             'license': cand.get('license'),
                             'semantic_passed': False,
+                            'visually_verified': False,
                             'semantic_status': sem['semantic_status'],
                             'semantic_score': sem['semantic_score'],
                             'visual_quality_score': 0.0,
+                            'actual_detected_subject': sem.get('actual_detected_subject', ''),
                             'rejected': sem.get('rejection_reason'),
                         })
                         continue
 
-                    # GATE B: Visual Quality Evaluation (executed ONLY after Gate A passes)
+                    # GATE B: Visual Quality Evaluation (executed after Gate A metadata/vision eligibility)
                     qual = evaluate_candidate_visual_quality(
                         {**dl, **cand},
                         metrics=metrics,
@@ -902,11 +905,13 @@ def resolve_scene_visual_asset(
                         'commons_title': cand.get('commons_title'),
                         'source_url': cand['source_url'],
                         'license': cand.get('license'),
-                        'semantic_passed': True,
+                        'semantic_passed': bool(sem['semantic_passed']),
+                        'visually_verified': bool(sem.get('visually_verified', False)),
                         'semantic_status': sem['semantic_status'],
                         'semantic_score': sem['semantic_score'],
                         'visual_quality_score': qual['visual_quality_score'],
-                        'rejected': qual.get('rejection_reason'),
+                        'actual_detected_subject': sem.get('actual_detected_subject', ''),
+                        'rejected': qual.get('rejection_reason') or sem.get('rejection_reason'),
                         'breakdown': qual.get('breakdown'),
                     }
                     evaluated.append(eval_entry)
@@ -914,8 +919,8 @@ def resolve_scene_visual_asset(
                         diag['rejected_reasons'].append(str(qual.get('rejection_reason') or 'LOW_RESOLUTION').split(':', 1)[0])
                         continue
 
-                    sort_key = (float(sem['semantic_score']), float(qual['visual_quality_score']))
-                    if sort_key > best_sort_key:
+                    sort_key = (bool(sem.get('visually_verified')), float(sem['semantic_score']), float(qual['visual_quality_score']))
+                    if best_sort_key == (0.0, 0.0) or sort_key > best_sort_key:
                         best_sort_key = sort_key
                         combined_score = round(sem['semantic_score'] * 0.65 + qual['visual_quality_score'] * 0.35, 2)
                         best_choice = {
@@ -924,13 +929,17 @@ def resolve_scene_visual_asset(
                             'category': requirement['category'],
                             'required_subject': requirement['primary_subject'],
                             'subject_type': requirement['subject_type'],
-                            'semantic_passed': True,
+                            'actual_detected_subject': sem.get('actual_detected_subject', ''),
+                            'semantic_passed': bool(sem['semantic_passed']),
+                            'visually_verified': bool(sem.get('visually_verified', False)),
+                            'metadata_passed': bool(sem.get('metadata_passed', False)),
                             'semantic_status': sem['semantic_status'],
                             'semantic_score': sem['semantic_score'],
                             'visual_quality_score': qual['visual_quality_score'],
                             'visual_quality_breakdown': qual['breakdown'],
                             'verification_mode': sem['verification_mode'],
                             'verification_reason': sem['reason'],
+                            'rejection_reason': sem.get('rejection_reason'),
                             'signals_matched': sem['signals_matched'],
                             'selection_score': combined_score,
                             'score_breakdown': {
@@ -1078,22 +1087,46 @@ def generate_visual_quality_report(scenes: List[Dict[str, Any]], topic_title: st
                 seen_file_hashes[fhash] = idx
 
         sc_sem_passed = meta.get('semantic_passed')
-        sc_sem_status = meta.get('semantic_status') or ('OFFLINE_ILLUSTRATION' if lic == 'LOCAL_GENERATED_ILLUSTRATION' else 'UNVERIFIED')
-        sc_sem_score = float(meta.get('semantic_score') or (80.0 if sc_sem_passed is not False else 0.0))
+        is_local_fixture = (
+            mode in ('', 'CUSTOM_LOCAL_IMAGE', 'SUPPLIED_ARTWORK', 'LOCAL_GENERATED_ILLUSTRATION')
+            and lic in ('', 'LOCAL_CUSTOM', 'LOCAL_GENERATED_ILLUSTRATION')
+            and sc_sem_passed is not False
+        )
+        default_sem = (
+            'OFFLINE_ILLUSTRATION'
+            if lic == 'LOCAL_GENERATED_ILLUSTRATION'
+            else ('LOCAL_CUSTOM' if is_local_fixture else 'UNVERIFIED')
+        )
+        sc_sem_status = meta.get('semantic_status') or default_sem
+        sc_visually_verified = bool(meta.get('visually_verified')) or sc_sem_status in (
+            'VERIFIED_BY_VISION_AI',
+            'VERIFIED_BY_HUMAN',
+            'OFFLINE_ILLUSTRATION',
+            'LOCAL_CUSTOM',
+        )
+        sc_sem_score = float(meta.get('semantic_score') or (75.0 if sc_visually_verified else 0.0))
         sc_vis_score = float(meta.get('visual_quality_score') or meta.get('selection_score') or (80.0 if not issues else 20.0))
 
-        # Hard Semantic Gate: NEVER allow high visual quality to compensate for semantic failure
-        if sc_sem_passed is False or sc_sem_status in ('REJECTED', 'NEEDS_MANUAL_REVIEW'):
+        # Hard Semantic Gate: NEVER allow high visual quality to compensate for semantic failure or unverified metadata
+        hard_issues = list(issues)
+        if sc_sem_status in ('REJECTED', 'UNVERIFIED') or (sc_sem_passed is False and sc_sem_status != 'NEEDS_MANUAL_REVIEW'):
+            msg = f"Semantic verification did not pass ({sc_sem_status}): {meta.get('rejection_reason') or meta.get('verification_reason') or 'Subject not verified.'}"
+            issues.append(msg)
+            hard_issues.append(msg)
+        elif sc_sem_status == 'NEEDS_MANUAL_REVIEW' or not sc_visually_verified:
             issues.append(
-                f"Semantic verification did not pass ({sc_sem_status}): {meta.get('verification_reason') or 'Subject not verified.'}"
+                f"Semantic verification pending manual review ({sc_sem_status}): {meta.get('verification_reason') or 'Pixels require Vision AI or human verification.'}"
             )
         elif mode in ('WIKIMEDIA_COMMONS', 'WIKIPEDIA_PAGEIMAGES', 'NASA_IMAGES', 'OPENVERSE') and sc_sem_score < 70.0:
-            issues.append(f"Semantic accuracy score {sc_sem_score}/100 below 70.0 minimum threshold.")
+            msg = f"Semantic accuracy score {sc_sem_score}/100 below 70.0 minimum threshold."
+            issues.append(msg)
+            hard_issues.append(msg)
 
         if mode in ('WIKIMEDIA_COMMONS', 'WIKIPEDIA_PAGEIMAGES', 'NASA_IMAGES', 'OPENVERSE'):
             lic_ok, lic_msg = verify_image_license_strict({**meta, 'asset_mode': mode})
             if not lic_ok and lic_msg not in ' '.join(issues):
                 issues.append(lic_msg)
+                hard_issues.append(lic_msg)
 
         sc_score = sc_vis_score
         sc_passed = len(issues) == 0
@@ -1103,14 +1136,22 @@ def generate_visual_quality_report(scenes: List[Dict[str, Any]], topic_title: st
         report_scenes.append({
             'scene_number': sc.get('scene_number', idx),
             'passed': sc_passed,
-            'semantic_passed': sc_sem_passed is not False and not any('Semantic' in i for i in issues),
+            'hard_passed': len(hard_issues) == 0,
+            'semantic_passed': sc_sem_passed is True and sc_visually_verified and not hard_issues,
+            'visually_verified': sc_visually_verified,
             'semantic_status': sc_sem_status,
             'semantic_score': sc_sem_score,
             'visual_quality_score': sc_vis_score,
             'selection_score': round((sc_sem_score * 0.65 + sc_vis_score * 0.35), 2) if sc_sem_score else sc_score,
             'required_subject': meta.get('required_subject') or '',
+            'actual_detected_subject': meta.get('actual_detected_subject') or (
+                f"Verified: {meta.get('commons_title') or meta.get('object_name')}"
+                if sc_visually_verified
+                else f"Unverified visually ({meta.get('commons_title') or meta.get('object_name') or 'unknown'})"
+            ),
             'verification_mode': meta.get('verification_mode') or 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
             'verification_reason': meta.get('verification_reason') or '',
+            'rejection_reason': meta.get('rejection_reason') or '',
             'asset_mode': mode or 'CUSTOM_LOCAL_IMAGE',
             'is_illustration': bool(meta.get('is_illustration', False)),
             'visual_search_query': meta.get('visual_search_query') or meta.get('query') or '',
@@ -1127,14 +1168,19 @@ def generate_visual_quality_report(scenes: List[Dict[str, Any]], topic_title: st
             'contrast_stddev': img_metrics['contrast_stddev'],
             'edge_sharpness': img_metrics['edge_sharpness'],
             'issues': issues,
+            'hard_issues': hard_issues,
         })
 
     avg_score = round(sum(s['selection_score'] for s in report_scenes) / len(report_scenes), 2)
     avg_semantic = round(sum(s['semantic_score'] for s in report_scenes) / len(report_scenes), 2)
     avg_quality = round(sum(s['visual_quality_score'] for s in report_scenes) / len(report_scenes), 2)
+    has_hard_failures = any(bool(s['hard_issues']) for s in report_scenes)
+    has_manual_review = any(s['semantic_status'] == 'NEEDS_MANUAL_REVIEW' or not s['visually_verified'] for s in report_scenes)
+    overall_sem_status = 'FAILED' if has_hard_failures else ('NEEDS_MANUAL_REVIEW' if has_manual_review else 'VERIFIED')
     return {
         'topic_title': topic_title,
         'overall_passed': all_passed,
+        'overall_semantic_status': overall_sem_status,
         'scenes_count': len(report_scenes),
         'average_score': avg_score,
         'average_semantic_score': avg_semantic,
@@ -1163,6 +1209,7 @@ def build_attribution_report(scenes: List[Dict[str, Any]], draft_id: str = '', t
             'download_timestamp': meta.get('retrieved_at', ''),
             'verification_mode': meta.get('verification_mode', 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS'),
             'semantic_status': meta.get('semantic_status', ''),
+            'actual_detected_subject': meta.get('actual_detected_subject', ''),
         })
     return {
         'draft_id': draft_id,
@@ -1173,15 +1220,23 @@ def build_attribution_report(scenes: List[Dict[str, Any]], draft_id: str = '', t
     }
 
 
-def validate_scene_visuals(scenes: List[Dict[str, Any]], topic_title: str = '') -> Dict[str, Any]:
+def validate_scene_visuals(
+    scenes: List[Dict[str, Any]],
+    topic_title: str = '',
+    allow_manual_review: bool = False,
+) -> Dict[str, Any]:
     """
-    Pre-render validation gate: raises ValueError if any scene fails visual quality checks,
-    otherwise returns the verified visual_quality_report.
+    Pre-render validation gate: raises ValueError if any scene fails hard visual quality/semantic checks,
+    or if unverified scenes exist when allow_manual_review is False.
     """
     report = generate_visual_quality_report(scenes, topic_title=topic_title)
     if not report['overall_passed']:
-        bad = [f"Scene {s['scene_number']}: {'; '.join(s['issues'])}" for s in report['scenes'] if not s['passed']]
-        raise ValueError("Visual validation failed -> " + " | ".join(bad))
+        if allow_manual_review:
+            bad = [f"Scene {s['scene_number']}: {'; '.join(s['hard_issues'])}" for s in report['scenes'] if s.get('hard_issues')]
+        else:
+            bad = [f"Scene {s['scene_number']}: {'; '.join(s['issues'])}" for s in report['scenes'] if not s['passed']]
+        if bad:
+            raise ValueError("Visual validation failed -> " + " | ".join(bad))
     return report
 
 
@@ -1212,8 +1267,16 @@ def create_contact_sheet(
         lbl = (labels[idx] if labels and idx < len(labels) else f"Scene {idx + 1}")[:44]
         draw.text((x + 4, y + 6), lbl, fill=(245, 200, 90))
         with Image.open(p) as src:
-            fitted = ImageOps.fit(src.convert("RGB"), thumb_size, method=Image.Resampling.LANCZOS)
-            sheet.paste(fitted, (x, y + header_h))
+            rgb_src = src.convert("RGB")
+            src_ratio = rgb_src.width / max(rgb_src.height, 1)
+            tgt_ratio = thumb_size[0] / max(thumb_size[1], 1)
+            if abs(src_ratio - tgt_ratio) > 0.25:
+                fitted = ImageOps.contain(rgb_src, thumb_size, method=Image.Resampling.LANCZOS)
+                tile = Image.new("RGB", thumb_size, (20, 24, 34))
+                tile.paste(fitted, ((thumb_size[0] - fitted.width) // 2, (thumb_size[1] - fitted.height) // 2))
+            else:
+                tile = ImageOps.fit(rgb_src, thumb_size, method=Image.Resampling.LANCZOS)
+            sheet.paste(tile, (x, y + header_h))
 
     sheet.save(output_path, quality=95)
     return output_path

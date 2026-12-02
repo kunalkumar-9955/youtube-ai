@@ -176,6 +176,9 @@ def evaluate_candidate_semantic_accuracy(
     cats_list = [str(c) for c in (candidate.get('categories') or [])]
     depicts_list = [str(d) for d in (candidate.get('depicts') or [])]
     url_raw = str(candidate.get('source_url') or '')
+    human_verified = bool(candidate.get('human_verified', False))
+    verified_subject = str(candidate.get('verified_subject') or candidate.get('actual_detected_subject') or '').strip()
+    meta_label = (obj_name_raw or title_raw or 'Unnamed asset').strip()
 
     title_norm = _normalize_text_blob(title_raw)
     obj_norm = _normalize_text_blob(obj_name_raw)
@@ -191,9 +194,12 @@ def evaluate_candidate_semantic_accuracy(
     if not lic_ok:
         return {
             'semantic_passed': False,
+            'metadata_passed': False,
+            'visually_verified': False,
             'semantic_status': 'REJECTED',
             'semantic_score': 0.0,
             'verification_mode': 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
+            'actual_detected_subject': f"Rejected before inspection ({lic_reason})",
             'rejection_reason': f"INVALID_LICENSE: {lic_reason}",
             'reason': lic_reason,
             'signals_matched': [],
@@ -203,9 +209,12 @@ def evaluate_candidate_semantic_accuracy(
     if any(wm in full_asset_text for wm in WATERMARK_INDICATORS):
         return {
             'semantic_passed': False,
+            'metadata_passed': False,
+            'visually_verified': False,
             'semantic_status': 'REJECTED',
             'semantic_score': 0.0,
             'verification_mode': 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
+            'actual_detected_subject': f"Rejected watermarked asset ({meta_label})",
             'rejection_reason': 'WATERMARK_DETECTED: Commercial stock watermark marker detected.',
             'reason': 'Stock watermark indicator present.',
             'signals_matched': [],
@@ -229,9 +238,12 @@ def evaluate_candidate_semantic_accuracy(
                 continue
             return {
                 'semantic_passed': False,
+                'metadata_passed': False,
+                'visually_verified': False,
                 'semantic_status': 'REJECTED',
                 'semantic_score': 0.0,
                 'verification_mode': 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
+                'actual_detected_subject': f"Rejected conflicting metadata '{forb}' ({meta_label})",
                 'rejection_reason': f"FORBIDDEN_ELEMENT_DETECTED: Asset metadata contains conflicting/forbidden subject '{forb}'.",
                 'reason': f"Rejected due to forbidden/conflicting subject '{forb}'.",
                 'signals_matched': [],
@@ -253,9 +265,12 @@ def evaluate_candidate_semantic_accuracy(
                 if subject_type == 'OBJECT' and not obj_is_target:
                     return {
                         'semantic_passed': False,
+                        'metadata_passed': False,
+                        'visually_verified': False,
                         'semantic_status': 'REJECTED',
                         'semantic_score': 0.0,
                         'verification_mode': 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
+                        'actual_detected_subject': f"Depicts '{deity}' rather than isolated '{requirement.get('primary_subject')}'",
                         'rejection_reason': f"SUBJECT_MISMATCH: Candidate depicts deity '{deity}' rather than isolated object '{requirement.get('primary_subject')}'.",
                         'reason': f"Depicts '{deity}' instead of the required object.",
                         'signals_matched': [],
@@ -263,9 +278,12 @@ def evaluate_candidate_semantic_accuracy(
                 if subject_type in ('DEITY_FORM', 'MONUMENT'):
                     return {
                         'semantic_passed': False,
+                        'metadata_passed': False,
+                        'visually_verified': False,
                         'semantic_status': 'REJECTED',
                         'semantic_score': 0.0,
                         'verification_mode': 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
+                        'actual_detected_subject': f"Depicts distinct iconography '{deity}' instead of '{requirement.get('primary_subject')}'",
                         'rejection_reason': f"SUBJECT_MISMATCH: Candidate depicts distinct form '{deity}' instead of '{requirement.get('primary_subject')}'.",
                         'reason': f"Depicts distinct iconography '{deity}'.",
                         'signals_matched': [],
@@ -302,10 +320,13 @@ def evaluate_candidate_semantic_accuracy(
         ):
             return {
                 'semantic_passed': False,
+                'metadata_passed': False,
+                'visually_verified': True,
                 'semantic_status': 'REJECTED',
                 'semantic_score': float(vision_result.get('confidence', 20)),
                 'verification_mode': 'LOCAL_VISION_AI',
                 'vision_model': vision_model,
+                'actual_detected_subject': str(vision_result.get('depicted_subject') or 'Unrecognized / mismatch in pixels'),
                 'rejection_reason': f"VISION_AI_MISMATCH: {vision_result.get('reason', 'Required subject not clearly recognizable.')}",
                 'reason': vision_result.get('reason', 'Vision model rejected candidate.'),
                 'signals_matched': signals_matched,
@@ -313,20 +334,23 @@ def evaluate_candidate_semantic_accuracy(
         signals_matched.append('local_vision_ai')
 
     # Anti-filename-only & anti-category-only rule:
-    if not signals_matched:
+    if not signals_matched and not human_verified:
         return {
             'semantic_passed': False,
+            'metadata_passed': False,
+            'visually_verified': False,
             'semantic_status': 'REJECTED',
             'semantic_score': 0.0,
             'verification_mode': 'LOCAL_VISION_AI' if vision_result else 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
+            'actual_detected_subject': f"Missing required entity in metadata ({meta_label})",
             'rejection_reason': f"PRIMARY_SUBJECT_MISSING: None of required entities ({', '.join(req_entities[:4])}) verified in asset metadata.",
             'reason': 'Required subject not found in verified metadata.',
             'signals_matched': [],
         }
 
-    # Check corroboration count: if ONLY filename_title matched (no description/object_name/category/depicts/vision) -> cannot auto-verify!
+    # Check corroboration count: if ONLY filename_title or category matched -> cannot auto-verify or mark candidate eligible!
     metadata_missing = ('media lacking a description' in cats_norm) or (not desc_norm and not obj_norm)
-    if signals_matched == ['filename_title'] or (len(signals_matched) == 1 and 'local_vision_ai' not in signals_matched):
+    if not human_verified and (signals_matched == ['filename_title'] or (len(signals_matched) == 1 and 'local_vision_ai' not in signals_matched)):
         if signals_matched == ['commons_categories']:
             reason_txt = 'Category-only match without title/description corroboration; requires human review.'
             code_txt = 'CATEGORY_ONLY_UNVERIFIED'
@@ -335,66 +359,99 @@ def evaluate_candidate_semantic_accuracy(
             code_txt = 'FILENAME_ONLY_UNVERIFIED'
         return {
             'semantic_passed': False,
+            'metadata_passed': False,
+            'visually_verified': False,
             'semantic_status': 'NEEDS_MANUAL_REVIEW',
             'semantic_score': 48.0,
             'verification_mode': 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
+            'actual_detected_subject': f"Unverified visually ({signals_matched[0]} claim only: {meta_label})",
             'rejection_reason': f"{code_txt}: {reason_txt}",
             'reason': reason_txt,
             'signals_matched': signals_matched,
         }
 
-    # 5. Compute Semantic Accuracy Score (0-100) cleanly separated from Visual Quality
-    # Multi-signal corroboration (0-40)
+    # 5. Compute Metadata / Visual Accuracy Score (0-100) cleanly separated from Visual Quality
     signal_pts = min(len(signals_matched) * 12.0, 40.0)
     if 'object_name' in signals_matched or 'image_description' in signals_matched:
         signal_pts = min(40.0, signal_pts + 8.0)
 
-    # Required object/entity coverage (0-30)
     matched_entities_count = sum(1 for r in req_entities if _matches_phrase(full_asset_text, r))
     coverage_pts = min(matched_entities_count / max(min(len(req_entities), 2), 1), 1.0) * 30.0
 
-    # Domain, secondary & setting compatibility (0-20)
     sec_hits = sum(1 for s in (requirement.get('secondary_subjects') or []) if _matches_phrase(full_asset_text, s))
     pos_hits = sum(1 for p in (requirement.get('positive_hints') or []) if _matches_phrase(full_asset_text, p))
     domain_pts = min(10.0 + sec_hits * 3.0 + pos_hits * 2.0, 20.0)
     if metadata_missing and 'commons_categories' not in signals_matched:
         domain_pts = max(0.0, domain_pts - 8.0)
 
-    # Cleanliness / zero conflicting context (0-10)
     clean_pts = 10.0
+    raw_score = round(min(100.0, signal_pts + coverage_pts + domain_pts + clean_pts), 2)
 
-    semantic_score = round(min(100.0, signal_pts + coverage_pts + domain_pts + clean_pts), 2)
-
-    if semantic_score < 70.0:
+    if vision_result is not None:
+        if raw_score < 70.0:
+            return {
+                'semantic_passed': False,
+                'metadata_passed': True,
+                'visually_verified': False,
+                'semantic_status': 'NEEDS_MANUAL_REVIEW',
+                'semantic_score': raw_score,
+                'verification_mode': 'LOCAL_VISION_AI',
+                'vision_model': vision_model,
+                'actual_detected_subject': str(vision_result.get('depicted_subject') or meta_label),
+                'rejection_reason': f"LOW_SEMANTIC_CONFIDENCE: Combined score {raw_score}/100 below 70.0 threshold.",
+                'reason': f"Combined score {raw_score}/100 requires human review.",
+                'signals_matched': signals_matched,
+            }
         return {
-            'semantic_passed': False,
-            'semantic_status': 'NEEDS_MANUAL_REVIEW',
-            'semantic_score': semantic_score,
-            'verification_mode': 'LOCAL_VISION_AI' if vision_result else 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
-            'rejection_reason': f"LOW_SEMANTIC_CONFIDENCE: Semantic accuracy {semantic_score}/100 below 70.0 threshold.",
-            'reason': f"Semantic score {semantic_score}/100 requires human review.",
+            'semantic_passed': True,
+            'metadata_passed': True,
+            'visually_verified': True,
+            'semantic_status': 'VERIFIED_BY_VISION_AI',
+            'semantic_score': raw_score,
+            'verification_mode': 'LOCAL_VISION_AI',
+            'vision_model': vision_model,
+            'actual_detected_subject': str(vision_result.get('depicted_subject') or meta_label),
+            'rejection_reason': None,
+            'reason': f"Verified by local vision model ({vision_model}) and corroborated metadata ({', '.join(signals_matched)}).",
             'signals_matched': signals_matched,
         }
 
-    if vision_result is not None:
-        v_mode = 'LOCAL_VISION_AI'
-        v_status = 'VERIFIED_BY_VISION_AI'
-        reason_ok = f"Verified by local vision model ({vision_model}) and corroborated metadata ({', '.join(signals_matched)})."
-    else:
-        v_mode = 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS'
-        v_status = 'VERIFIED_BY_METADATA'
-        reason_ok = (
-            f"Corroborated across {len(signals_matched)} metadata signals ({', '.join(signals_matched)}); "
-            f"zero forbidden subjects. (No local vision model installed; metadata+pixel verification only.)"
-        )
+    if human_verified:
+        return {
+            'semantic_passed': True,
+            'metadata_passed': True,
+            'visually_verified': True,
+            'semantic_status': 'VERIFIED_BY_HUMAN',
+            'semantic_score': max(raw_score, 90.0),
+            'verification_mode': 'HUMAN_PIXEL_INSPECTION',
+            'actual_detected_subject': verified_subject or f"Verified in pixels: {requirement.get('primary_subject')}",
+            'rejection_reason': None,
+            'reason': f"Verified by human pixel inspection: {verified_subject or meta_label}.",
+            'signals_matched': signals_matched + ['human_pixel_inspection'],
+        }
 
+    # STRICT HONESTY RULE: Metadata + pixel dimension/contrast checks alone CANNOT inspect image pixels.
+    # Never claim VERIFIED or 100/100 from metadata alone! Cap score <= 75.0 and mark NEEDS_MANUAL_REVIEW.
+    capped_score = round(min(75.0, raw_score * 0.75), 2)
+    metadata_eligible = capped_score >= 52.0
     return {
-        'semantic_passed': True,
-        'semantic_status': v_status,
-        'semantic_score': semantic_score,
-        'verification_mode': v_mode,
-        'rejection_reason': None,
-        'reason': reason_ok,
+        'semantic_passed': False,
+        'metadata_passed': metadata_eligible,
+        'visually_verified': False,
+        'semantic_status': 'NEEDS_MANUAL_REVIEW',
+        'semantic_score': capped_score,
+        'verification_mode': 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
+        'actual_detected_subject': (
+            f"Unverified visually (metadata claim: {meta_label}; text-only Ollama cannot inspect pixels)"
+        ),
+        'rejection_reason': (
+            f"UNVERIFIED_VISUALLY: Corroborated metadata score {capped_score}/75.0 cap, "
+            f"but no multimodal Vision AI model is installed; human pixel inspection required."
+        ),
+        'reason': (
+            f"Metadata corroborated across {len(signals_matched)} signals ({', '.join(signals_matched)}); "
+            f"capped at {capped_score}/100 (NEEDS_MANUAL_REVIEW) until Vision AI or human pixel confirmation."
+        ),
         'signals_matched': signals_matched,
     }
 

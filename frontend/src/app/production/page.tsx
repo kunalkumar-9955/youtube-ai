@@ -752,15 +752,17 @@ export default function ProductionPage() {
                             <span className={`px-2 py-0.5 rounded border ${
                               visualPreview.visual_quality_report.overall_passed
                                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                                : 'bg-red-500/10 text-red-300 border-red-500/30'
+                                : visualPreview.visual_quality_report.overall_semantic_status === 'NEEDS_MANUAL_REVIEW'
+                                  ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                                  : 'bg-red-500/10 text-red-300 border-red-500/30'
                             }`}>
-                              Semantic Gate: {visualPreview.visual_quality_report.average_semantic_score ?? visualPreview.visual_quality_report.average_score}/100 ({visualPreview.visual_quality_report.overall_passed ? 'VERIFIED' : 'NEEDS REVIEW / FAILED'})
+                              Semantic Gate: {visualPreview.visual_quality_report.average_semantic_score ?? visualPreview.visual_quality_report.average_score}/100 ({visualPreview.visual_quality_report.overall_semantic_status || (visualPreview.visual_quality_report.overall_passed ? 'VERIFIED' : 'NEEDS_MANUAL_REVIEW')})
                             </span>
                             <span className="px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700">
                               Visual Quality: {visualPreview.visual_quality_report.average_visual_quality_score ?? visualPreview.visual_quality_report.average_score}/100
                             </span>
                             <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-700">
-                              Mode: {visualPreview.visual_quality_report.verification_mode === 'LOCAL_VISION_AI' ? 'Local Vision AI' : 'Conservative Metadata + Pixel Checks'}
+                              Mode: {visualPreview.visual_quality_report.verification_mode === 'LOCAL_VISION_AI' ? 'Local Vision AI' : 'Conservative Metadata + Human Pixel Review'}
                             </span>
                           </>
                         )}
@@ -777,17 +779,31 @@ export default function ProductionPage() {
                       )}
 
                       {Array.isArray(visualPreview.visual_assets) && (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                           {visualPreview.visual_assets.map((va: any) => {
                             const semStatus = String(va.semantic_status || (va.semantic_passed === false ? 'REJECTED' : 'UNVERIFIED'));
-                            const semOk = va.semantic_passed === true;
+                            const isHumanOrVisionVerified =
+                              va.visually_verified === true ||
+                              semStatus === 'VERIFIED_BY_VISION_AI' ||
+                              semStatus === 'VERIFIED_BY_HUMAN' ||
+                              semStatus === 'OFFLINE_ILLUSTRATION';
+                            const semOk = va.semantic_passed === true && isHumanOrVisionVerified;
+                            const isRejected = semStatus === 'REJECTED';
                             const semBadgeClass = semOk
                               ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                               : semStatus === 'NEEDS_MANUAL_REVIEW'
                                 ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                                 : 'bg-red-500/15 text-red-300 border-red-500/30';
+                            const detectedSubject =
+                              va.actual_detected_subject ||
+                              (isHumanOrVisionVerified
+                                ? `Verified: ${va.commons_title || va.object_name || 'Scene asset'}`
+                                : `Unverified visually (metadata claim: ${va.object_name || va.commons_title || 'unknown'})`);
+                            const decisionReason = va.rejection_reason && !semOk
+                              ? va.rejection_reason
+                              : (va.verification_reason || va.rejection_reason || 'Pending review');
                             return (
-                              <div key={va.scene_number} className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2 text-xs">
+                              <div key={va.scene_number} className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2.5 text-xs">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="font-semibold text-white">
                                     Scene {va.scene_number} {va.asset_version ? <span className="text-[10px] text-slate-400 font-mono">v{va.asset_version}</span> : null}
@@ -803,45 +819,72 @@ export default function ProductionPage() {
                                   </div>
                                 </div>
 
-                                {va.required_subject && (
-                                  <p className="text-[11px] text-amber-200/90">
-                                    Required: <span className="font-medium text-amber-100">{va.required_subject}</span>
-                                  </p>
-                                )}
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                                  {va.composed_frame_path && (
+                                    <div className="sm:col-span-5 rounded border border-slate-800/80 overflow-hidden bg-slate-900 flex items-center justify-center p-1">
+                                      <img
+                                        src={`${getMediaPreviewUrl(va.composed_frame_path, `${va.asset_version || 1}-${va.asset_id || ''}`)}&t=${previewTimestamp}`}
+                                        alt={`Scene ${va.scene_number} Visual`}
+                                        className="w-full h-52 object-contain rounded"
+                                      />
+                                    </div>
+                                  )}
 
-                                {va.composed_frame_path && (
-                                  <div className="rounded border border-slate-800/80 overflow-hidden bg-slate-900">
-                                    <img
-                                      src={`${getMediaPreviewUrl(va.composed_frame_path, `${va.asset_version || 1}-${va.asset_id || ''}`)}&t=${previewTimestamp}`}
-                                      alt={`Scene ${va.scene_number} Visual`}
-                                      className="w-full h-36 object-cover"
-                                    />
+                                  <div className={va.composed_frame_path ? 'sm:col-span-7 space-y-1.5 min-w-0' : 'sm:col-span-12 space-y-1.5 min-w-0'}>
+                                    <div>
+                                      <span className="text-[10px] uppercase tracking-wider text-slate-500 block">Required Subject</span>
+                                      <p className="text-[11px] font-medium text-amber-100 leading-snug">
+                                        {va.required_subject || 'Not specified'}
+                                      </p>
+                                    </div>
+
+                                    <div>
+                                      <span className="text-[10px] uppercase tracking-wider text-slate-500 block">Actual Detected / Verified Subject</span>
+                                      <p className={`text-[11px] leading-snug ${semOk ? 'text-emerald-300' : 'text-amber-300'}`}>
+                                        {detectedSubject}
+                                      </p>
+                                    </div>
+
+                                    <div>
+                                      <span className="text-[10px] uppercase tracking-wider text-slate-500 block">Source &amp; License</span>
+                                      <p className="text-[11px] text-slate-300 leading-snug break-words" title={va.source_url}>
+                                        <span className="text-cyan-400">{va.asset_mode}</span>
+                                        {va.artist ? ` (${va.artist})` : ''}
+                                        {' • '}
+                                        {va.license_url ? (
+                                          <a href={va.license_url} target="_blank" rel="noreferrer" className="underline text-emerald-300">{va.license || 'Verified'}</a>
+                                        ) : (
+                                          <span className="text-emerald-300">{va.license || 'Unverified'}</span>
+                                        )}
+                                        {va.description_url && (
+                                          <>
+                                            {' • '}
+                                            <a href={va.description_url} target="_blank" rel="noreferrer" className="underline text-slate-300">File Info</a>
+                                          </>
+                                        )}
+                                      </p>
+                                      {va.commons_title && (
+                                        <p className="text-[10px] text-slate-500 truncate" title={va.commons_title}>
+                                          {va.commons_title}
+                                        </p>
+                                      )}
+                                    </div>
+
+                                    <div>
+                                      <span className="text-[10px] uppercase tracking-wider text-slate-500 block">
+                                        {semOk ? 'Acceptance Reason' : 'Review / Rejection Reason'}
+                                      </span>
+                                      <p className={`text-[11px] leading-snug ${semOk ? 'text-slate-300' : isRejected ? 'text-red-300' : 'text-amber-200'}`}>
+                                        {decisionReason}
+                                      </p>
+                                    </div>
+
+                                    <p className="text-[10px] text-slate-500 truncate" title={va.visual_search_query || va.query}>
+                                      Query: <span className="text-slate-400">{va.visual_search_query || va.query || '—'}</span>
+                                    </p>
                                   </div>
-                                )}
+                                </div>
 
-                                <p className="text-[11px] text-slate-400 truncate" title={va.visual_search_query || va.query}>
-                                  Query: <span className="text-slate-300">{va.visual_search_query || va.query || '—'}</span>
-                                </p>
-                                <p className="text-[11px] text-slate-400 truncate" title={va.source_url}>
-                                  Source: <span className="text-cyan-400">{va.asset_mode}</span> {va.artist ? `(${va.artist})` : ''}
-                                  {' • '}
-                                  {va.license_url ? (
-                                    <a href={va.license_url} target="_blank" rel="noreferrer" className="underline text-emerald-300">{va.license || 'Verified'}</a>
-                                  ) : (
-                                    <span className="text-emerald-300">{va.license || 'Unverified'}</span>
-                                  )}
-                                  {va.description_url && (
-                                    <>
-                                      {' • '}
-                                      <a href={va.description_url} target="_blank" rel="noreferrer" className="underline text-slate-300">File Info</a>
-                                    </>
-                                  )}
-                                </p>
-                                {(va.verification_reason || va.rejection_reason) && (
-                                  <p className={`text-[11px] leading-snug ${semOk ? 'text-slate-400' : 'text-red-300'}`}>
-                                    Verification: {va.verification_reason || va.rejection_reason}
-                                  </p>
-                                )}
                                 {sceneConfirmations[va.scene_number] && (
                                   <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded px-2 py-1">
                                     ✓ {sceneConfirmations[va.scene_number]}
@@ -883,7 +926,7 @@ export default function ProductionPage() {
                                   <button
                                     type="button"
                                     onClick={() => handleSceneVisualAction('accept_scene', va.scene_number)}
-                                    disabled={sceneActionLoading !== null || !semOk}
+                                    disabled={sceneActionLoading !== null || isRejected}
                                     className="px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-[11px] disabled:opacity-40"
                                   >
                                     {va.visual_accepted ? 'Accepted' : 'Accept Image'}

@@ -833,7 +833,8 @@ class TestSemanticVisualAccuracyGate:
         assert res_mosque['semantic_passed'] is False
         assert res_mosque['semantic_status'] == 'REJECTED'
 
-        # Genuine corrugated multi-signal Trishula trident passes
+        # Genuine multi-signal Trishula is metadata-eligible for preview (capped <=75, NEEDS_MANUAL_REVIEW without vision AI),
+        # and passes semantic gate once Vision AI or human pixel inspection confirms it.
         valid_trishul = {
             'source_name': 'WIKIMEDIA_COMMONS',
             'commons_title': "File:Shiva's Trishula, the Trident at Dattatraya Temple Bhaktapur.jpg",
@@ -843,9 +844,17 @@ class TestSemanticVisualAccuracyGate:
             'license': 'CC BY-SA 3.0',
             'license_url': 'https://creativecommons.org/licenses/by-sa/3.0',
         }
-        res_ok = evaluate_candidate_semantic_accuracy(valid_trishul, req)
+        res_meta_only = evaluate_candidate_semantic_accuracy(valid_trishul, req)
+        assert res_meta_only['metadata_passed'] is True
+        assert res_meta_only['visually_verified'] is False
+        assert res_meta_only['semantic_passed'] is False
+        assert res_meta_only['semantic_status'] == 'NEEDS_MANUAL_REVIEW'
+        assert res_meta_only['semantic_score'] <= 75.0
+
+        res_ok = evaluate_candidate_semantic_accuracy({**valid_trishul, 'human_verified': True, 'verified_subject': 'Three-pronged upright silver Trishula'}, req)
         assert res_ok['semantic_passed'] is True
-        assert res_ok['semantic_score'] >= 70.0
+        assert res_ok['semantic_status'] == 'VERIFIED_BY_HUMAN'
+        assert res_ok['semantic_score'] >= 85.0
 
     def test_unrelated_deity_cannot_pass_damaru_and_filename_alone_cannot_pass(self):
         from apps.media_engine.visuals.scene_requirements import extract_scene_visual_requirements
@@ -893,9 +902,15 @@ class TestSemanticVisualAccuracyGate:
             'license': 'CC0',
             'license_url': 'http://creativecommons.org/publicdomain/zero/1.0/deed.en',
         }
-        ok = evaluate_candidate_semantic_accuracy(valid_damaru, req)
-        assert ok['semantic_passed'] is True
-        assert ok['semantic_score'] >= 75.0
+        ok_meta = evaluate_candidate_semantic_accuracy(valid_damaru, req)
+        assert ok_meta['metadata_passed'] is True
+        assert ok_meta['semantic_passed'] is False
+        assert ok_meta['semantic_status'] == 'NEEDS_MANUAL_REVIEW'
+        assert ok_meta['semantic_score'] <= 75.0
+
+        ok_human = evaluate_candidate_semantic_accuracy({**valid_damaru, 'human_verified': True, 'verified_subject': 'Hourglass damaru with waist cords'}, req)
+        assert ok_human['semantic_passed'] is True
+        assert ok_human['semantic_score'] >= 85.0
 
     def test_random_temple_and_personal_portrait_rejected_for_kedarnath(self):
         from apps.media_engine.visuals.scene_requirements import extract_scene_visual_requirements
@@ -942,7 +957,12 @@ class TestSemanticVisualAccuracyGate:
             'license': 'CC BY-SA 4.0',
             'license_url': 'https://creativecommons.org/licenses/by-sa/4.0',
         }
-        assert evaluate_candidate_semantic_accuracy(clean_kedarnath, req)['semantic_passed'] is True
+        res_ked = evaluate_candidate_semantic_accuracy(clean_kedarnath, req)
+        assert res_ked['metadata_passed'] is True
+        assert res_ked['semantic_status'] == 'NEEDS_MANUAL_REVIEW'
+        assert res_ked['semantic_score'] <= 75.0
+        res_ked_human = evaluate_candidate_semantic_accuracy({**clean_kedarnath, 'human_verified': True, 'verified_subject': 'Kedarnath temple with Himalayan peaks'}, req)
+        assert res_ked_human['semantic_passed'] is True
 
     def test_high_visual_quality_cannot_override_subject_mismatch_or_bad_license(self, tmp_path):
         from apps.media_engine.visuals.visual_verifier import verify_image_license_strict
@@ -1011,5 +1031,59 @@ class TestSemanticVisualAccuracyGate:
                 'license': 'CC BY-SA 4.0',
                 'license_url': 'https://creativecommons.org/licenses/by-sa/4.0',
             }, req)
-            assert res['semantic_passed'] is True, f"{label} failed: {res}"
+            assert res['metadata_passed'] is True, f"{label} metadata failed: {res}"
+            assert res['semantic_status'] == 'NEEDS_MANUAL_REVIEW', f"{label} should require pixel review without Vision AI: {res}"
+            assert res['semantic_score'] <= 75.0, f"{label} score inflated without vision check: {res}"
             assert res['verification_mode'] in ('CONSERVATIVE_METADATA_AND_PIXEL_CHECKS', 'LOCAL_VISION_AI')
+
+            # Confirm human pixel inspection promotes honestly to VERIFIED_BY_HUMAN
+            res_verified = evaluate_candidate_semantic_accuracy({
+                'source_name': 'WIKIMEDIA_COMMONS',
+                'commons_title': ctitle,
+                'object_name': obj,
+                'description': desc,
+                'categories': cats,
+                'license': 'CC BY-SA 4.0',
+                'license_url': 'https://creativecommons.org/licenses/by-sa/4.0',
+                'human_verified': True,
+                'verified_subject': f"Human verified {obj}",
+            }, req)
+            assert res_verified['semantic_passed'] is True
+            assert res_verified['semantic_status'] == 'VERIFIED_BY_HUMAN'
+
+    def test_metadata_only_report_marks_needs_review_and_preserves_subject_framing(self, tmp_path):
+        from apps.media_engine.visuals.asset_resolver import generate_visual_quality_report
+        from apps.media_engine.visuals.scene_visualizer import _compose_subject_preserving_background
+
+        # 1. Square object in 9:16 canvas uses contained framing so outer red side features are NOT cropped off
+        sq = Image.new("RGB", (1000, 1000), (20, 40, 80))
+        d = ImageDraw.Draw(sq)
+        d.rectangle([(20, 400), (980, 600)], fill=(230, 50, 40))  # Wide horizontal feature reaching far edges
+        framed = _compose_subject_preserving_background(sq, 1350, 2400, subject_type='OBJECT')
+        assert framed.size == (1350, 2400)
+        # Verify the far-left edge of the square image (~5% from border) is still visibly red inside the container
+        mid_row = [framed.getpixel((px, 1116)) for px in range(40, 1310, 20)]
+        assert any(r > 180 and g < 90 for (r, g, b) in mid_row), "Wide horizontal object features should be preserved without side slicing"
+
+        # 2. Report honesty: metadata-only NEEDS_MANUAL_REVIEW scene must NOT report overall_passed=True
+        sample = str(tmp_path / "sample.png")
+        sq.save(sample)
+        rep = generate_visual_quality_report([{
+            'scene_number': 1,
+            'image_path': sample,
+            'asset_metadata': {
+                'asset_mode': 'WIKIMEDIA_COMMONS',
+                'commons_title': 'File:Damaru instrument 2.jpg',
+                'license': 'CC BY-SA 4.0',
+                'semantic_passed': False,
+                'visually_verified': False,
+                'semantic_status': 'NEEDS_MANUAL_REVIEW',
+                'semantic_score': 72.0,
+                'visual_quality_score': 88.0,
+                'required_subject': 'damaru',
+                'actual_detected_subject': 'Unverified visually',
+            },
+        }], topic_title='Shiva')
+        assert rep['overall_passed'] is False
+        assert rep['overall_semantic_status'] == 'NEEDS_MANUAL_REVIEW'
+        assert rep['scenes'][0]['actual_detected_subject'] == 'Unverified visually'
