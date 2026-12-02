@@ -534,7 +534,7 @@ class TestSelfHealingVisualReplacementEngine:
 
         wm_calls = {'count': 0}
 
-        def fake_wikimedia(queries, prefer_portrait=False, exclude_urls=None, limit=12, intent=None, diagnostics=None):
+        def fake_wikimedia(queries, prefer_portrait=False, exclude_urls=None, limit=12, intent=None, diagnostics=None, requirement=None, **kwargs):
             wm_calls['count'] += 1
             if wm_calls['count'] == 1:
                 # Attempt 1 simulates rate limit + empty/corrupt result + repeated same asset
@@ -561,7 +561,7 @@ class TestSelfHealingVisualReplacementEngine:
                 ]
             return []
 
-        def fake_wikipedia(queries, prefer_portrait=False, exclude_urls=None, limit=8, intent=None, diagnostics=None):
+        def fake_wikipedia(queries, prefer_portrait=False, exclude_urls=None, limit=8, intent=None, diagnostics=None, requirement=None, **kwargs):
             # Attempt 2 (alternate provider recovery) supplies a fresh valid candidate
             return [{
                 'source_name': 'WIKIPEDIA_PAGEIMAGES',
@@ -780,3 +780,236 @@ class TestSelfHealingVisualReplacementEngine:
             assert os.path.exists(rep['contact_sheet_path'])
             draft.refresh_from_db()
             assert draft.status == 'PENDING_APPROVAL'
+
+
+class TestSemanticVisualAccuracyGate:
+    """
+    Permanent regression suite proving semantic accuracy acts as a hard gate before visual quality:
+    - Filename match alone cannot pass.
+    - High visual score cannot compensate for wrong subject.
+    - Unrelated deity/pillar/temple/portrait candidates are strictly rejected.
+    - Unverified licenses are rejected.
+    - Works dynamically across 7 categories.
+    """
+
+    def test_stone_pillar_and_mosque_cannot_pass_trishul_requirement(self):
+        from apps.media_engine.visuals.scene_requirements import extract_scene_visual_requirements
+        from apps.media_engine.visuals.visual_verifier import evaluate_candidate_semantic_accuracy
+
+        req = extract_scene_visual_requirements(
+            topic_title="भगवान शिव से जुड़ी मान्यताएँ",
+            scene={'visual_cue': "त्रिशूल का प्रतीकात्मक अर्थ", 'audio_narration': "शैव दर्शन में त्रिशूल के तीन शूल सत्व, रज और तम दर्शाते हैं।"},
+            custom_query="Hindu trishula, traditional three pointed Shiva trident weapon, isolated object, detailed photograph, no people",
+            scene_number=5,
+        )
+        assert req['subject_type'] == 'OBJECT'
+        assert 'trishul' in req['required_entities'] or 'trishula' in req['required_entities']
+
+        # Stone obelisk / filename-only missing description must NOT auto-verify
+        stone_pillar_cand = {
+            'source_name': 'WIKIMEDIA_COMMONS',
+            'commons_title': 'File:Stone Trishul Mrigasthali Pillar.jpg',
+            'object_name': '',
+            'description': '',
+            'categories': ['Media lacking a description', 'Self-published work'],
+            'license': 'CC BY-SA 4.0',
+            'license_url': 'https://creativecommons.org/licenses/by-sa/4.0',
+        }
+        res_pillar = evaluate_candidate_semantic_accuracy(stone_pillar_cand, req)
+        assert res_pillar['semantic_passed'] is False
+        assert res_pillar['semantic_status'] in ('REJECTED', 'NEEDS_MANUAL_REVIEW')
+
+        # Unrelated monument like mosque matched in search results must be strictly rejected
+        mosque_cand = {
+            'source_name': 'WIKIMEDIA_COMMONS',
+            'commons_title': 'File:Lat masjid Vijay mandir Dhar 054.jpg',
+            'object_name': 'Lat masjid',
+            'description': 'The Lat masjid is a historic mosque in Dhar.',
+            'categories': ['Lat Masjid', 'Historic mosques'],
+            'license': 'CC0',
+            'license_url': 'http://creativecommons.org/publicdomain/zero/1.0/deed.en',
+        }
+        res_mosque = evaluate_candidate_semantic_accuracy(mosque_cand, req)
+        assert res_mosque['semantic_passed'] is False
+        assert res_mosque['semantic_status'] == 'REJECTED'
+
+        # Genuine corrugated multi-signal Trishula trident passes
+        valid_trishul = {
+            'source_name': 'WIKIMEDIA_COMMONS',
+            'commons_title': "File:Shiva's Trishula, the Trident at Dattatraya Temple Bhaktapur.jpg",
+            'object_name': "Shiva's Trishula, the Trident",
+            'description': 'Metal three-pronged trishula trident sculpture in Bhaktapur.',
+            'categories': ['Trishula', 'Hindu temples in Bhaktapur'],
+            'license': 'CC BY-SA 3.0',
+            'license_url': 'https://creativecommons.org/licenses/by-sa/3.0',
+        }
+        res_ok = evaluate_candidate_semantic_accuracy(valid_trishul, req)
+        assert res_ok['semantic_passed'] is True
+        assert res_ok['semantic_score'] >= 70.0
+
+    def test_unrelated_deity_cannot_pass_damaru_and_filename_alone_cannot_pass(self):
+        from apps.media_engine.visuals.scene_requirements import extract_scene_visual_requirements
+        from apps.media_engine.visuals.visual_verifier import evaluate_candidate_semantic_accuracy
+
+        req = extract_scene_visual_requirements(
+            topic_title="भगवान शिव से जुड़ी मान्यताएँ",
+            scene={'visual_cue': "डमरू का आध्यात्मिक महत्व", 'audio_narration': "भक्ति परंपरा में डमरू नाद सृष्टि की लय का प्रतीक है।"},
+            custom_query="Traditional Indian damaru hourglass drum with two drumheads and strings, close up museum artifact photograph, no people",
+            scene_number=6,
+        )
+        assert 'damaru' in req['required_entities']
+
+        bhairava_cand = {
+            'source_name': 'WIKIMEDIA_COMMONS',
+            'commons_title': 'File:Bhairava drawing.jpg',
+            'object_name': 'Bhairava standing gouache painting',
+            'description': 'Bhairava stands in samabhanga on a low pedestal holding a trishula and damaru.',
+            'categories': ['Bhairava', 'Gouache paintings'],
+            'license': 'Public domain',
+            'license_url': 'https://creativecommons.org/publicdomain/mark/1.0/',
+        }
+        assert evaluate_candidate_semantic_accuracy(bhairava_cand, req)['semantic_passed'] is False
+
+        # Filename match alone without corroborating object/desc/category must fail auto-verification
+        filename_only_cand = {
+            'source_name': 'WIKIMEDIA_COMMONS',
+            'commons_title': 'File:Damaru close up.jpg',
+            'object_name': '',
+            'description': '',
+            'categories': ['Media lacking a description'],
+            'license': 'CC BY-SA 4.0',
+            'license_url': 'https://creativecommons.org/licenses/by-sa/4.0',
+        }
+        fn_res = evaluate_candidate_semantic_accuracy(filename_only_cand, req)
+        assert fn_res['semantic_passed'] is False
+        assert fn_res['semantic_status'] == 'NEEDS_MANUAL_REVIEW'
+
+        valid_damaru = {
+            'source_name': 'WIKIMEDIA_COMMONS',
+            'commons_title': 'File:Damaru MET 254662.jpg',
+            'object_name': 'Damaru',
+            'description': 'Indian; Damaru; Membranophone-double-headed / waisted drum',
+            'categories': ['Damaru', 'Drums in the Department of Musical Instruments, Metropolitan Museum of Art', 'CC-Zero'],
+            'license': 'CC0',
+            'license_url': 'http://creativecommons.org/publicdomain/zero/1.0/deed.en',
+        }
+        ok = evaluate_candidate_semantic_accuracy(valid_damaru, req)
+        assert ok['semantic_passed'] is True
+        assert ok['semantic_score'] >= 75.0
+
+    def test_random_temple_and_personal_portrait_rejected_for_kedarnath(self):
+        from apps.media_engine.visuals.scene_requirements import extract_scene_visual_requirements
+        from apps.media_engine.visuals.visual_verifier import evaluate_candidate_semantic_accuracy
+
+        req = extract_scene_visual_requirements(
+            topic_title="भगवान शिव से जुड़ी मान्यताएँ",
+            scene={'visual_cue': "सारांश कार्ड", 'audio_narration': "लाइक करें और चैनल सब्सक्राइब करें।"},
+            custom_query="Kedarnath temple isolated exterior view, snow covered Himalayan mountains, sunrise, empty temple courtyard, no people, no crowd",
+            scene_number=7,
+        )
+        assert 'kedarnath' in req['required_entities']
+
+        # Personal filmmaker photo/portrait at Kedarnath must fail
+        portrait_cand = {
+            'source_name': 'WIKIMEDIA_COMMONS',
+            'commons_title': 'File:Rishi nikam photo kedarnath 2022.jpg',
+            'object_name': 'Rishi Nikam at Kedarnath',
+            'description': 'Rishi Nikam is an Indian artist, film maker, awards holder.',
+            'categories': ['Kedarnath Temple'],
+            'license': 'CC BY-SA 4.0',
+            'license_url': 'https://creativecommons.org/licenses/by-sa/4.0',
+        }
+        assert evaluate_candidate_semantic_accuracy(portrait_cand, req)['semantic_passed'] is False
+
+        # Random temple (not Kedarnath) must fail
+        wrong_temple = {
+            'source_name': 'WIKIMEDIA_COMMONS',
+            'commons_title': 'File:Brihadisvara Temple Thanjavur.jpg',
+            'object_name': 'Brihadisvara Temple',
+            'description': 'Chola Shiva temple in Tamil Nadu.',
+            'categories': ['Brihadisvara Temple', 'Shiva temples'],
+            'license': 'CC BY-SA 4.0',
+            'license_url': 'https://creativecommons.org/licenses/by-sa/4.0',
+        }
+        assert evaluate_candidate_semantic_accuracy(wrong_temple, req)['semantic_passed'] is False
+
+        clean_kedarnath = {
+            'source_name': 'WIKIMEDIA_COMMONS',
+            'commons_title': 'File:Kedarnath Temple.jpg',
+            'object_name': 'Kedarnath Temple',
+            'description': 'Kedarnath Temple in Uttarakhand Himalayas covered by snow peaks.',
+            'categories': ['Kedarnath Temple', 'Mountains with snow in Uttarakhand'],
+            'license': 'CC BY-SA 4.0',
+            'license_url': 'https://creativecommons.org/licenses/by-sa/4.0',
+        }
+        assert evaluate_candidate_semantic_accuracy(clean_kedarnath, req)['semantic_passed'] is True
+
+    def test_high_visual_quality_cannot_override_subject_mismatch_or_bad_license(self, tmp_path):
+        from apps.media_engine.visuals.visual_verifier import verify_image_license_strict
+
+        # Unverified PD claim without evidence & restrictive license rejected
+        ok_nc, _ = verify_image_license_strict({'license': 'CC BY-NC-SA 4.0', 'asset_mode': 'WIKIMEDIA_COMMONS'})
+        assert ok_nc is False
+        ok_unk, _ = verify_image_license_strict({'license': '', 'asset_mode': 'WIKIMEDIA_COMMONS'})
+        assert ok_unk is False
+        ok_unverified_pd, _ = verify_image_license_strict({'license': 'PD-claim', 'license_url': '', 'categories': [], 'asset_mode': 'WIKIMEDIA_COMMONS'})
+        assert ok_unverified_pd is False
+
+        # Sharp 1080x1920 image with semantic_passed=False MUST fail validate_scene_visuals
+        sharp_path = str(tmp_path / "sharp_wrong_subject.png")
+        im = Image.new("RGB", (1080, 1920), (30, 60, 120))
+        draw = ImageDraw.Draw(im)
+        for i in range(0, 1080, 40):
+            draw.rectangle([(i, 200), (i + 25, 1600)], fill=(220, 180, 70))
+        im.save(sharp_path)
+
+        with pytest.raises(ValueError, match="Semantic verification did not pass"):
+            validate_scene_visuals([{
+                'scene_number': 1,
+                'image_path': sharp_path,
+                'asset_metadata': {
+                    'asset_mode': 'WIKIMEDIA_COMMONS',
+                    'commons_title': 'File:Wrong Subject.png',
+                    'license': 'CC0',
+                    'semantic_passed': False,
+                    'semantic_status': 'REJECTED',
+                    'semantic_score': 0.0,
+                    'visual_quality_score': 99.0,
+                    'verification_reason': 'Subject mismatch: wrong deity depicted.',
+                },
+            }])
+
+    def test_seven_categories_requirement_extraction_and_semantic_verification(self):
+        from apps.media_engine.visuals.scene_requirements import extract_scene_visual_requirements
+        from apps.media_engine.visuals.visual_verifier import evaluate_candidate_semantic_accuracy, detect_local_vision_model
+
+        # Honest vision capability detection (text-only qwen2.5:3b returns None -> metadata mode)
+        with patch('httpx.get') as mock_get:
+            mock_get.return_value.status_code = 200
+            mock_get.return_value.json.return_value = {
+                'models': [{'name': 'qwen2.5:3b', 'capabilities': ['completion', 'tools']}]
+            }
+            assert detect_local_vision_model(force_refresh=True) is None
+
+        cases = [
+            ("Devotional", "भगवान शिव", "गंगा का स्थान", "शैव कथा में शिव ने गंगा को जटाओं में धारण किया।", "File:Gangadhara Elephanta.jpg", "Gangadhara Elephanta", "Shiva Gangadhara receives River Ganga in Elephanta Cave 1.", ["Gangadhara", "Sculptures of Shiva"]),
+            ("Science & Space", "James Webb Deep Space", "Carina Nebula", "NASA James Webb Space Telescope observed star nurseries in Carina Nebula.", "File:Carina Nebula JWST.png", "JWST Carina Nebula", "Cosmic cliffs of the Carina Nebula imaged by James Webb Space Telescope.", ["James Webb Space Telescope", "Nebulae"]),
+            ("Technology", "How Modern GPUs Work", "Silicon microchip wafer", "Semiconductor silicon wafers hold billions of microprocessor transistors.", "File:Silicon wafer microchip.jpg", "Silicon wafer", "Semiconductor silicon wafer with microprocessor integrated circuits.", ["Semiconductors", "Integrated circuits"]),
+            ("Historical Monuments", "Indus Valley Civilization", "Mohenjo-daro ruins", "Mohenjo-daro featured brick architecture in the ancient Indus Valley.", "File:Mohenjo-daro Great Bath.jpg", "Mohenjo-daro Great Bath", "Brick excavation of the Great Bath in Mohenjo-daro Indus Valley.", ["Mohenjo-daro", "Archaeological sites"]),
+            ("Education", "How Photosynthesis Works", "Chloroplast micrograph", "Plant cell chloroplasts convert sunlight into glucose.", "File:Plant chloroplast microscopy.png", "Chloroplast microscopy", "Botanical micrograph of chloroplast organelles inside leaf cell.", ["Chloroplasts", "Plant anatomy"]),
+            ("Business & Finance", "Indian Capital Markets", "Bombay Stock Exchange", "Trading equities on the Bombay Stock Exchange in Mumbai.", "File:Bombay Stock Exchange Mumbai.jpg", "Bombay Stock Exchange", "Historic Bombay Stock Exchange Phiroze Jeejeebhoy Towers in Mumbai financial district.", ["Bombay Stock Exchange", "Mumbai"]),
+            ("Nature & Travel", "Himalayan Glaciers", "Pangong Tso Ladakh Himalaya", "High altitude turquoise lake Pangong Tso in the Ladakh Himalayas.", "File:Pangong Tso Ladakh.jpg", "Pangong Tso Lake", "Pangong Tso mountain lake in Ladakh Himalaya valley.", ["Pangong Tso", "Himalayas"]),
+        ]
+        for label, title, cue, narr, ctitle, obj, desc, cats in cases:
+            req = extract_scene_visual_requirements(topic_title=title, scene={'visual_cue': cue, 'audio_narration': narr})
+            res = evaluate_candidate_semantic_accuracy({
+                'source_name': 'WIKIMEDIA_COMMONS',
+                'commons_title': ctitle,
+                'object_name': obj,
+                'description': desc,
+                'categories': cats,
+                'license': 'CC BY-SA 4.0',
+                'license_url': 'https://creativecommons.org/licenses/by-sa/4.0',
+            }, req)
+            assert res['semantic_passed'] is True, f"{label} failed: {res}"
+            assert res['verification_mode'] in ('CONSERVATIVE_METADATA_AND_PIXEL_CHECKS', 'LOCAL_VISION_AI')

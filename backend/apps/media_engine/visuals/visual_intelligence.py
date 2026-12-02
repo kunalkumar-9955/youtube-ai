@@ -199,7 +199,8 @@ PROMPT_FILLER_TOKENS = {
     'dramatic', 'stunning', 'epic', 'vibrant', 'bright', 'dark', 'moody',
     '4k', '8k', 'hd', 'uhd', 'shot', 'view', 'style', 'look', 'render',
     'three-pronged', 'three', 'pronged', 'indian', 'hindu', 'devotional',
-    'lord', 'god', 'spiritual', 'sacred', 'ancient',
+    'lord', 'god', 'spiritual', 'sacred', 'ancient', 'calm', 'respectful',
+    'cultural', 'representing', 'isolated', 'exterior', 'empty', 'photograph',
 }
 
 

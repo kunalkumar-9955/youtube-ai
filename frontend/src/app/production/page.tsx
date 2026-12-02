@@ -309,7 +309,7 @@ export default function ProductionPage() {
   };
 
   const handleSceneVisualAction = async (
-    action: 'regenerate' | 'replace' | 'accept_all',
+    action: 'regenerate' | 'replace' | 'accept_all' | 'accept_scene',
     sceneNumber?: number
   ) => {
     if (!selectedDraftId || sceneActionInFlightRef.current || sceneActionLoading !== null || previewInFlightRef.current) {
@@ -748,13 +748,21 @@ export default function ProductionPage() {
                           </span>
                         )}
                         {visualPreview.visual_quality_report && (
-                          <span className={`px-2 py-0.5 rounded border ${
-                            visualPreview.visual_quality_report.overall_passed
-                              ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                              : 'bg-red-500/10 text-red-300 border-red-500/30'
-                          }`}>
-                            Visual Quality: {visualPreview.visual_quality_report.average_score}/100 ({visualPreview.visual_quality_report.overall_passed ? 'PASSED' : 'FAILED'})
-                          </span>
+                          <>
+                            <span className={`px-2 py-0.5 rounded border ${
+                              visualPreview.visual_quality_report.overall_passed
+                                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                                : 'bg-red-500/10 text-red-300 border-red-500/30'
+                            }`}>
+                              Semantic Gate: {visualPreview.visual_quality_report.average_semantic_score ?? visualPreview.visual_quality_report.average_score}/100 ({visualPreview.visual_quality_report.overall_passed ? 'VERIFIED' : 'NEEDS REVIEW / FAILED'})
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700">
+                              Visual Quality: {visualPreview.visual_quality_report.average_visual_quality_score ?? visualPreview.visual_quality_report.average_score}/100
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-700">
+                              Mode: {visualPreview.visual_quality_report.verification_mode === 'LOCAL_VISION_AI' ? 'Local Vision AI' : 'Conservative Metadata + Pixel Checks'}
+                            </span>
+                          </>
                         )}
                       </div>
 
@@ -770,65 +778,136 @@ export default function ProductionPage() {
 
                       {Array.isArray(visualPreview.visual_assets) && (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          {visualPreview.visual_assets.map((va: any) => (
-                            <div key={va.scene_number} className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2 text-xs">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-semibold text-white">
-                                  Scene {va.scene_number} {va.asset_version ? <span className="text-[10px] text-slate-400 font-mono">v{va.asset_version}</span> : null}
-                                </span>
-                                <span className="font-mono text-[11px] text-emerald-400">
-                                  Score: {va.selection_score ?? '—'}/100 • {va.license || 'Verified'}
-                                </span>
-                              </div>
-                              {va.composed_frame_path && (
-                                <div className="rounded border border-slate-800/80 overflow-hidden bg-slate-900">
-                                  <img
-                                    src={`${getMediaPreviewUrl(va.composed_frame_path, `${va.asset_version || 1}-${va.asset_id || ''}`)}&t=${previewTimestamp}`}
-                                    alt={`Scene ${va.scene_number} Visual`}
-                                    className="w-full h-36 object-cover"
+                          {visualPreview.visual_assets.map((va: any) => {
+                            const semStatus = String(va.semantic_status || (va.semantic_passed === false ? 'REJECTED' : 'UNVERIFIED'));
+                            const semOk = va.semantic_passed === true;
+                            const semBadgeClass = semOk
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : semStatus === 'NEEDS_MANUAL_REVIEW'
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                : 'bg-red-500/15 text-red-300 border-red-500/30';
+                            return (
+                              <div key={va.scene_number} className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-white">
+                                    Scene {va.scene_number} {va.asset_version ? <span className="text-[10px] text-slate-400 font-mono">v{va.asset_version}</span> : null}
+                                    {va.visual_accepted && <span className="ml-2 text-[10px] text-emerald-400 font-mono">[ACCEPTED]</span>}
+                                  </span>
+                                  <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                                    <span className={`px-1.5 py-0.5 rounded border ${semBadgeClass}`}>
+                                      Semantic: {va.semantic_score ?? '—'}/100 ({semStatus})
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-900 text-cyan-300 border border-slate-700">
+                                      Visual: {va.visual_quality_score ?? va.selection_score ?? '—'}/100
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {va.required_subject && (
+                                  <p className="text-[11px] text-amber-200/90">
+                                    Required: <span className="font-medium text-amber-100">{va.required_subject}</span>
+                                  </p>
+                                )}
+
+                                {va.composed_frame_path && (
+                                  <div className="rounded border border-slate-800/80 overflow-hidden bg-slate-900">
+                                    <img
+                                      src={`${getMediaPreviewUrl(va.composed_frame_path, `${va.asset_version || 1}-${va.asset_id || ''}`)}&t=${previewTimestamp}`}
+                                      alt={`Scene ${va.scene_number} Visual`}
+                                      className="w-full h-36 object-cover"
+                                    />
+                                  </div>
+                                )}
+
+                                <p className="text-[11px] text-slate-400 truncate" title={va.visual_search_query || va.query}>
+                                  Query: <span className="text-slate-300">{va.visual_search_query || va.query || '—'}</span>
+                                </p>
+                                <p className="text-[11px] text-slate-400 truncate" title={va.source_url}>
+                                  Source: <span className="text-cyan-400">{va.asset_mode}</span> {va.artist ? `(${va.artist})` : ''}
+                                  {' • '}
+                                  {va.license_url ? (
+                                    <a href={va.license_url} target="_blank" rel="noreferrer" className="underline text-emerald-300">{va.license || 'Verified'}</a>
+                                  ) : (
+                                    <span className="text-emerald-300">{va.license || 'Unverified'}</span>
+                                  )}
+                                  {va.description_url && (
+                                    <>
+                                      {' • '}
+                                      <a href={va.description_url} target="_blank" rel="noreferrer" className="underline text-slate-300">File Info</a>
+                                    </>
+                                  )}
+                                </p>
+                                {(va.verification_reason || va.rejection_reason) && (
+                                  <p className={`text-[11px] leading-snug ${semOk ? 'text-slate-400' : 'text-red-300'}`}>
+                                    Verification: {va.verification_reason || va.rejection_reason}
+                                  </p>
+                                )}
+                                {sceneConfirmations[va.scene_number] && (
+                                  <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded px-2 py-1">
+                                    ✓ {sceneConfirmations[va.scene_number]}
+                                  </div>
+                                )}
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                  <input
+                                    type="text"
+                                    value={replaceQueries[va.scene_number] || ''}
+                                    onChange={(e) => setReplaceQueries((prev) => ({ ...prev, [va.scene_number]: e.target.value }))}
+                                    placeholder="Custom search query..."
+                                    disabled={sceneActionLoading !== null}
+                                    className="flex-1 min-w-[160px] bg-slate-900 border border-slate-800 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:ring-1 focus:ring-cyan-500 disabled:opacity-50"
                                   />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSceneVisualAction('replace', va.scene_number)}
+                                    disabled={sceneActionLoading !== null || !replaceQueries[va.scene_number]?.trim()}
+                                    className="px-2 py-1 rounded bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] disabled:opacity-40"
+                                  >
+                                    {sceneActionLoading === va.scene_number ? 'Working...' : 'Replace Image'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSceneVisualAction('regenerate', va.scene_number)}
+                                    disabled={sceneActionLoading !== null}
+                                    className="px-2 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] disabled:opacity-40"
+                                  >
+                                    Find Better Image
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSceneVisualAction('regenerate', va.scene_number)}
+                                    disabled={sceneActionLoading !== null}
+                                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] disabled:opacity-40"
+                                  >
+                                    Regenerate Search
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSceneVisualAction('accept_scene', va.scene_number)}
+                                    disabled={sceneActionLoading !== null || !semOk}
+                                    className="px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-[11px] disabled:opacity-40"
+                                  >
+                                    {va.visual_accepted ? 'Accepted' : 'Accept Image'}
+                                  </button>
                                 </div>
-                              )}
-                              <p className="text-[11px] text-slate-400 truncate" title={va.visual_search_query || va.query}>
-                                Query: <span className="text-slate-300">{va.visual_search_query || va.query || '—'}</span>
-                              </p>
-                              <p className="text-[11px] text-slate-400 truncate" title={va.source_url}>
-                                Source: <span className="text-cyan-400">{va.asset_mode}</span> {va.artist ? `(${va.artist})` : ''}
-                                {va.asset_id ? <span className="text-slate-500 font-mono"> • ID {String(va.asset_id).slice(0, 10)}</span> : null}
-                              </p>
-                              {sceneConfirmations[va.scene_number] && (
-                                <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded px-2 py-1">
-                                  ✓ {sceneConfirmations[va.scene_number]}
-                                </div>
-                              )}
-                              <div className="flex items-center gap-2 pt-1">
-                                <input
-                                  type="text"
-                                  value={replaceQueries[va.scene_number] || ''}
-                                  onChange={(e) => setReplaceQueries((prev) => ({ ...prev, [va.scene_number]: e.target.value }))}
-                                  placeholder="Custom search query..."
-                                  disabled={sceneActionLoading !== null}
-                                  className="flex-1 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:ring-1 focus:ring-cyan-500 disabled:opacity-50"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleSceneVisualAction('replace', va.scene_number)}
-                                  disabled={sceneActionLoading !== null || !replaceQueries[va.scene_number]?.trim()}
-                                  className="px-2.5 py-1 rounded bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] disabled:opacity-40"
-                                >
-                                  {sceneActionLoading === va.scene_number ? 'Replacing...' : 'Replace'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleSceneVisualAction('regenerate', va.scene_number)}
-                                  disabled={sceneActionLoading !== null}
-                                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] disabled:opacity-40"
-                                >
-                                  {sceneActionLoading === va.scene_number ? 'Working...' : 'Regenerate'}
-                                </button>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {visualPreview.attribution_report?.assets?.length > 0 && (
+                        <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center justify-between">
+                            <span>Licensing & Creator Attribution Report ({visualPreview.attribution_report.assets_count} scenes)</span>
+                            <span className="font-mono text-[10px] text-slate-500">Verified Attribution Manifest</span>
+                          </div>
+                          <div className="max-h-36 overflow-y-auto space-y-1 text-[11px] font-mono text-slate-400">
+                            {visualPreview.attribution_report.assets.map((entry: any) => (
+                              <div key={entry.scene_number} className="truncate">
+                                S{entry.scene_number}: {entry.commons_title || entry.source_provider} • {entry.artist || 'Creator listed on page'} • {entry.license} ({entry.verification_mode})
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
 

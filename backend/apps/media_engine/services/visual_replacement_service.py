@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.media_engine.models import MediaAsset, VisualOperation
 from apps.media_engine.visuals.asset_resolver import (
+    build_attribution_report,
     compute_asset_id,
     create_contact_sheet,
     validate_scene_visuals,
@@ -264,6 +265,7 @@ def get_authoritative_draft_visual_state(draft_id: str, output_dir: Optional[str
     else:
         report = validate_scene_visuals(rendered_for_report, topic_title=draft.title)
 
+    attribution = build_attribution_report(rendered_for_report, draft_id=str(draft.id), topic_title=draft.title)
     return {
         'draft_id': str(draft.id),
         'status': draft.status,
@@ -272,6 +274,7 @@ def get_authoritative_draft_visual_state(draft_id: str, output_dir: Optional[str
         'contact_sheet_hash': actual_hash,
         'contact_sheet_version': cur_version or 1,
         'visual_quality_report': report,
+        'attribution_report': attribution,
         'visual_assets': visual_assets,
         'visual_operations': recent_ops,
     }
@@ -328,10 +331,17 @@ def execute_scene_visual_operation(
     if not script_ver or not script_ver.scene_breakdown:
         return preview_draft_visuals(draft_id, output_dir=out_dir, force_offline_visuals=force_offline_visuals)
 
-    if action == 'accept_all':
+    if action in ('accept_all', 'accept_scene'):
         scenes_data = copy.deepcopy(list(script_ver.scene_breakdown))
-        for sc in scenes_data:
-            sc['visual_accepted'] = True
+        if action == 'accept_scene':
+            if not scene_number:
+                raise VisualOperationError('API_REQUEST_FAILURE', 'scene_number is required for accept_scene.', http_status=400)
+            for sc in scenes_data:
+                if int(sc.get('scene_number', 0)) == scene_number:
+                    sc['visual_accepted'] = True
+        else:
+            for sc in scenes_data:
+                sc['visual_accepted'] = True
         script_ver.scene_breakdown = scenes_data
         script_ver.save(update_fields=['scene_breakdown', 'updated_at'])
 
@@ -515,8 +525,8 @@ def execute_scene_visual_operation(
             force_offline=force_offline_visuals,
             custom_query=effective_query or None,
             category=detected_category,
-            # For explicit online replace, never silently return fallback illustration or repeat old image
-            allow_fallback_on_fail=bool(force_offline_visuals or action != 'replace'),
+            # Online replace/regenerate never silently fall back to unrelated symbolic graphics
+            allow_fallback_on_fail=bool(force_offline_visuals),
             diagnostics=diag,
         )
 
@@ -633,6 +643,11 @@ def execute_scene_visual_operation(
         op.completed_at = timezone.now()
 
         recent_ops = [serialize_visual_operation(o) for o in VisualOperation.objects.filter(draft=draft).order_by('-created_at')[:15]]
+        attribution = build_attribution_report(rebuilt['visual_assets'], draft_id=str(draft.id), topic_title=draft.title)
+        import json as _json
+        attr_path = os.path.join(out_dir, f"{draft.id}_attribution_report.json")
+        with open(attr_path, 'w', encoding='utf-8') as af:
+            _json.dump(attribution, af, ensure_ascii=False, indent=2)
         payload = {
             'operation_id': str(op.id),
             'operation_status': 'COMPLETED',
@@ -646,6 +661,8 @@ def execute_scene_visual_operation(
             'contact_sheet_hash': rebuilt['contact_sheet_hash'],
             'contact_sheet_version': rebuilt['contact_sheet_version'],
             'visual_quality_report': rebuilt['visual_quality_report'],
+            'attribution_report': attribution,
+            'attribution_report_path': attr_path,
             'visual_assets': rebuilt['visual_assets'],
             'visual_operation': serialize_visual_operation(op),
             'visual_operations': recent_ops,
@@ -671,7 +688,9 @@ def execute_scene_visual_operation(
     except Exception as exc:
         _rollback_all()
         spec = classify_visual_exception(exc)
-        op.status = 'NEEDS_MANUAL_ACTION' if spec.code in ('INVALID_CUSTOM_QUERY', 'EMPTY_SEARCH_RESULTS', 'SAME_ASSET_REPEATED') else 'FAILED'
+        op.status = 'NEEDS_MANUAL_ACTION' if spec.code in (
+            'INVALID_CUSTOM_QUERY', 'EMPTY_SEARCH_RESULTS', 'SAME_ASSET_REPEATED', 'IRRELEVANT_IMAGE', 'INVALID_LICENSE'
+        ) else 'FAILED'
         op.error_code = spec.code
         op.error_message = sanitize_log_text(exc)
         op.retry_count = int(diag.get('retry_count', 0))

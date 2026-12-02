@@ -654,7 +654,7 @@ export async function verifyMediaImageFetchable(url: string, signal?: AbortSigna
 
 export async function updateSceneVisualAction(params: {
   draft_id: string;
-  action: 'regenerate' | 'replace' | 'accept_all';
+  action: 'regenerate' | 'replace' | 'accept_all' | 'accept_scene';
   scene_number?: number;
   custom_query?: string;
   force_offline_visuals?: boolean;

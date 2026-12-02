@@ -11,6 +11,7 @@ import httpx
 from PIL import Image, ImageDraw, ImageOps, ImageStat
 
 from .error_registry import sanitize_log_text
+from .scene_requirements import extract_scene_visual_requirements
 from .symbolic_illustrator import generate_symbolic_artwork
 from .visual_intelligence import (
     WATERMARK_KEYWORDS,
@@ -20,6 +21,12 @@ from .visual_intelligence import (
     distill_search_queries,
     hamming_distance_hex,
     score_visual_candidate,
+)
+from .visual_verifier import (
+    detect_local_vision_model,
+    evaluate_candidate_semantic_accuracy,
+    evaluate_candidate_visual_quality,
+    verify_image_license_strict,
 )
 
 logger = logging.getLogger('tubepilot.media.assets')
@@ -138,6 +145,162 @@ def _validate_image_bytes_or_file(path: str, min_bytes: int = 4000, min_stddev: 
     return metrics
 
 
+def _strip_html(raw: str, max_len: int = 300) -> str:
+    cleaned = re.sub(r'<[^>]+>', ' ', str(raw or ''))
+    return re.sub(r'\s+', ' ', cleaned).strip()[:max_len]
+
+
+def _extract_page_categories(page: Dict[str, Any], meta: Dict[str, Any]) -> List[str]:
+    cats: List[str] = []
+    seen: Set[str] = set()
+    for c_obj in (page.get('categories') or []):
+        title = str(c_obj.get('title') or '').replace('Category:', '').strip()
+        if title and title.lower() not in seen:
+            seen.add(title.lower())
+            cats.append(title)
+    raw_ext = (meta.get('Categories') or {}).get('value', '')
+    for part in str(raw_ext).split('|'):
+        p = _strip_html(part, 120)
+        if p and p.lower() not in seen:
+            seen.add(p.lower())
+            cats.append(p)
+    return cats
+
+
+def _fetch_commons_depicts_map(client: httpx.Client, pageids: List[int]) -> Dict[int, List[str]]:
+    """
+    Queries Wikimedia Commons Structured Data (SDC P180 depicts claims) for candidate page IDs
+    and resolves Wikidata entity English labels cleanly. Best-effort bounded to 10 pages.
+    """
+    valid_ids = [int(pid) for pid in pageids if pid][:10]
+    if not valid_ids:
+        return {}
+    try:
+        m_ids = '|'.join(f"M{pid}" for pid in valid_ids)
+        resp = client.get(
+            WIKIMEDIA_COMMONS_API,
+            params={'action': 'wbgetentities', 'ids': m_ids, 'props': 'claims', 'format': 'json'},
+            timeout=5.0,
+        )
+        if resp.status_code != 200:
+            return {}
+        entities = (resp.json().get('entities') or {})
+        page_qids: Dict[int, List[str]] = {}
+        all_qids: Set[str] = set()
+        for mid, ent in entities.items():
+            if not mid.startswith('M'):
+                continue
+            pid = int(mid[1:])
+            qids: List[str] = []
+            for stmt in ((ent.get('claims') or {}).get('P180') or []):
+                qid = (((stmt.get('mainsnak') or {}).get('datavalue') or {}).get('value') or {}).get('id')
+                if qid:
+                    qids.append(qid)
+                    all_qids.add(qid)
+            if qids:
+                page_qids[pid] = qids
+
+        if not all_qids:
+            return {}
+        wd_resp = client.get(
+            "https://www.wikidata.org/w/api.php",
+            params={'action': 'wbgetentities', 'ids': '|'.join(sorted(all_qids)[:25]), 'props': 'labels', 'languages': 'en', 'format': 'json'},
+            timeout=5.0,
+        )
+        if wd_resp.status_code != 200:
+            return {pid: qids for pid, qids in page_qids.items()}
+        wd_entities = (wd_resp.json().get('entities') or {})
+        qid_labels = {
+            qid: ((ent.get('labels') or {}).get('en') or {}).get('value', qid)
+            for qid, ent in wd_entities.items()
+        }
+        return {pid: [qid_labels.get(q, q) for q in qids] for pid, qids in page_qids.items()}
+    except Exception:
+        return {}
+
+
+def _build_commons_candidate(
+    page: Dict[str, Any],
+    *,
+    source_name: str,
+    q_idx: int,
+    query: str,
+    prefer_portrait: bool,
+    seen_urls: Set[str],
+    requirement: Optional[Dict[str, Any]] = None,
+    depicts_list: Optional[List[str]] = None,
+    diagnostics: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    ii = (page.get('imageinfo') or [{}])[0]
+    mime = (ii.get('mime') or '').lower()
+    if mime not in ('image/jpeg', 'image/png', 'image/webp'):
+        if diagnostics is not None:
+            diagnostics['rejected_reasons'].append('UNSUPPORTED_FORMAT')
+        return None
+    w = int(ii.get('width') or 0)
+    h = int(ii.get('height') or 0)
+    if w < 600 or h < 480:
+        if diagnostics is not None:
+            diagnostics['rejected_reasons'].append('LOW_RESOLUTION')
+        return None
+
+    orig_url = (ii.get('url') or '').split('?')[0]
+    dl_url = ii.get('thumburl') or orig_url
+    if not orig_url or orig_url in seen_urls or dl_url in seen_urls:
+        return None
+
+    meta = ii.get('extmetadata') or {}
+    lic_short = str((meta.get('LicenseShortName') or {}).get('value', '') or '').strip()
+    lic_url = str((meta.get('LicenseUrl') or {}).get('value', '') or '').strip()
+    title_str = page.get('title', '')
+    obj_clean = _strip_html((meta.get('ObjectName') or {}).get('value', ''), 160)
+    desc_clean = _strip_html((meta.get('ImageDescription') or {}).get('value', ''), 360)
+    cats = _extract_page_categories(page, meta)
+    artist_raw = (meta.get('Artist') or {}).get('value') or (meta.get('Credit') or {}).get('value') or 'Wikimedia Commons Contributor'
+    artist_clean = _strip_html(artist_raw, 120) or 'Wikimedia Commons Contributor'
+
+    cand = {
+        'source_name': source_name,
+        'asset_id': compute_asset_id(source_name, orig_url),
+        'pageid': page.get('pageid'),
+        'commons_title': title_str,
+        'object_name': obj_clean,
+        'description': desc_clean,
+        'categories': cats,
+        'depicts': list(depicts_list or []),
+        'source_url': orig_url,
+        'original_url': orig_url,
+        'download_url': dl_url,
+        'description_url': ii.get('descriptionurl') or f"https://commons.wikimedia.org/wiki/{title_str.replace(' ', '_')}",
+        'license': lic_short,
+        'license_url': lic_url,
+        'artist': artist_clean,
+        'width': w,
+        'height': h,
+        'mime': mime,
+        'query': query,
+        'query_index': q_idx,
+    }
+
+    seen_urls.add(orig_url)
+    seen_urls.add(dl_url)
+
+    fmt = 'SHORTS' if prefer_portrait else 'LONG_FORM'
+    if requirement is not None:
+        sem = evaluate_candidate_semantic_accuracy(cand, requirement)
+        cand['pre_semantic'] = sem
+        if not sem['semantic_passed']:
+            if diagnostics is not None:
+                code = str(sem.get('rejection_reason') or 'IRRELEVANT_IMAGE').split(':', 1)[0]
+                diagnostics['rejected_reasons'].append(code)
+            return None
+        qual = evaluate_candidate_visual_quality(cand, metrics=None, format_type=fmt)
+        cand['pre_score'] = round(sem['semantic_score'] * 0.7 + qual['visual_quality_score'] * 0.3, 2)
+    else:
+        cand['pre_score'] = evaluate_candidate_visual_quality(cand, metrics=None, format_type=fmt)['visual_quality_score']
+    return cand
+
+
 def search_wikimedia_commons(
     queries: List[str],
     prefer_portrait: bool = False,
@@ -145,16 +308,21 @@ def search_wikimedia_commons(
     limit: int = 12,
     intent: Optional[Dict[str, Any]] = None,
     diagnostics: Optional[Dict[str, Any]] = None,
+    requirement: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
-    """Queries Wikimedia Commons across prioritized queries retrieving up to 12 permissive candidates."""
+    """
+    Queries Wikimedia Commons across focused multi-angle queries, parsing full extmetadata
+    (ObjectName, ImageDescription, Categories, LicenseShortName, LicenseUrl, Artist) and
+    Structured Data depicts claims, enforcing hard semantic accuracy BEFORE quality ranking.
+    """
     headers = {'User-Agent': WIKIMEDIA_USER_AGENT}
     candidates: List[Dict[str, Any]] = []
     seen_urls: Set[str] = set(exclude_urls or set())
-    intent_obj = intent or {'positive_hints': [], 'negative_hints': [], 'entity_tokens': []}
+    raw_pages: List[Tuple[Dict[str, Any], int, str]] = []
 
     with httpx.Client(timeout=12.0, headers=headers, follow_redirects=True) as client:
         for q_idx, query in enumerate(queries):
-            if len(candidates) >= 12:
+            if len(raw_pages) >= 24:
                 break
             resp = _request_with_retry(
                 client,
@@ -165,8 +333,9 @@ def search_wikimedia_commons(
                     'gsrnamespace': 6,
                     'gsrsearch': f'{query} filetype:bitmap',
                     'gsrlimit': limit,
-                    'prop': 'imageinfo',
+                    'prop': 'imageinfo|categories',
                     'iiprop': 'url|size|mime|extmetadata',
+                    'cllimit': 15,
                     'iiurlwidth': 1280,
                     'format': 'json',
                 },
@@ -177,65 +346,26 @@ def search_wikimedia_commons(
             if resp is None or resp.status_code != 200 or not resp.text.strip():
                 continue
             pages = (resp.json().get('query') or {}).get('pages') or {}
-            for page in pages.values():
-                ii = (page.get('imageinfo') or [{}])[0]
-                mime = (ii.get('mime') or '').lower()
-                if mime not in ('image/jpeg', 'image/png', 'image/webp'):
-                    if diagnostics is not None:
-                        diagnostics['rejected_reasons'].append('UNSUPPORTED_FORMAT')
-                    continue
-                w = int(ii.get('width') or 0)
-                h = int(ii.get('height') or 0)
-                if w < 600 or h < 480:
-                    if diagnostics is not None:
-                        diagnostics['rejected_reasons'].append('LOW_RESOLUTION')
-                    continue
-                meta = ii.get('extmetadata') or {}
-                lic_short = (meta.get('LicenseShortName') or {}).get('value', '')
-                if not is_permissive_license(lic_short):
-                    if diagnostics is not None:
-                        diagnostics['rejected_reasons'].append('INVALID_LICENSE')
-                    continue
-                orig_url = (ii.get('url') or '').split('?')[0]
-                dl_url = ii.get('thumburl') or orig_url
-                if not orig_url or orig_url in seen_urls or dl_url in seen_urls:
-                    continue
-                title_str = page.get('title', '')
-                desc_raw = (meta.get('ImageDescription') or {}).get('value', '')
-                desc_clean = re.sub(r'<[^>]+>', ' ', desc_raw).strip()[:300]
-                if is_watermark_or_stock_trap(f"{title_str} {desc_clean} {orig_url}"):
-                    if diagnostics is not None:
-                        diagnostics['rejected_reasons'].append('IRRELEVANT_IMAGE')
-                    continue
+            for page in sorted(pages.values(), key=lambda x: x.get('index', 999)):
+                raw_pages.append((page, q_idx, query))
 
-                artist_raw = (meta.get('Artist') or {}).get('value', 'Wikimedia Commons Contributor')
-                artist_clean = re.sub(r'<[^>]+>', '', artist_raw).strip()[:120]
-                seen_urls.add(orig_url)
-                seen_urls.add(dl_url)
+        depicts_map = _fetch_commons_depicts_map(client, [p.get('pageid') for p, _, _ in raw_pages[:10]])
 
-                cand = {
-                    'source_name': 'WIKIMEDIA_COMMONS',
-                    'asset_id': compute_asset_id('WIKIMEDIA_COMMONS', orig_url),
-                    'commons_title': title_str,
-                    'description': desc_clean,
-                    'source_url': orig_url,
-                    'download_url': dl_url,
-                    'description_url': ii.get('descriptionurl') or f"https://commons.wikimedia.org/wiki/{title_str.replace(' ', '_')}",
-                    'license': lic_short,
-                    'artist': artist_clean or 'Wikimedia Commons Contributor',
-                    'width': w,
-                    'height': h,
-                    'mime': mime,
-                    'query': query,
-                    'query_index': q_idx,
-                }
-                fmt = 'SHORTS' if prefer_portrait else 'LONG_FORM'
-                pre_score = score_visual_candidate(cand, intent_obj, metrics=None, format_type=fmt)
-                if not pre_score.get('rejected_reason'):
-                    cand['pre_score'] = pre_score['total_score']
-                    candidates.append(cand)
-                elif diagnostics is not None:
-                    diagnostics['rejected_reasons'].append('IRRELEVANT_IMAGE')
+    for page, q_idx, query in raw_pages:
+        pid = page.get('pageid')
+        cand = _build_commons_candidate(
+            page,
+            source_name='WIKIMEDIA_COMMONS',
+            q_idx=q_idx,
+            query=query,
+            prefer_portrait=prefer_portrait,
+            seen_urls=seen_urls,
+            requirement=requirement,
+            depicts_list=depicts_map.get(pid, []),
+            diagnostics=diagnostics,
+        )
+        if cand is not None:
+            candidates.append(cand)
 
     candidates.sort(key=lambda c: c.get('pre_score', 0.0), reverse=True)
     return candidates
@@ -248,15 +378,15 @@ def search_wikipedia_pageimages(
     limit: int = 8,
     intent: Optional[Dict[str, Any]] = None,
     diagnostics: Optional[Dict[str, Any]] = None,
+    requirement: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Alternate free provider: queries English Wikipedia articles for visual matches, then verifies
-    underlying Wikimedia Commons file license and resolution via imageinfo API.
+    Alternate free provider: queries English Wikipedia articles for visual matches, then resolves
+    and verifies underlying Wikimedia Commons file metadata, categories, license, and semantics.
     """
     headers = {'User-Agent': WIKIMEDIA_USER_AGENT}
     candidates: List[Dict[str, Any]] = []
     seen_urls: Set[str] = set(exclude_urls or set())
-    intent_obj = intent or {'positive_hints': [], 'negative_hints': [], 'entity_tokens': []}
     file_titles: List[Tuple[str, int, str]] = []
 
     with httpx.Client(timeout=10.0, headers=headers, follow_redirects=True) as client:
@@ -301,8 +431,9 @@ def search_wikipedia_pageimages(
             params={
                 'action': 'query',
                 'titles': '|'.join(unique_titles),
-                'prop': 'imageinfo',
+                'prop': 'imageinfo|categories',
                 'iiprop': 'url|size|mime|extmetadata',
+                'cllimit': 15,
                 'iiurlwidth': 1280,
                 'format': 'json',
             },
@@ -313,51 +444,23 @@ def search_wikipedia_pageimages(
         if info_resp is None or info_resp.status_code != 200 or not info_resp.text.strip():
             return []
         pages = (info_resp.json().get('query') or {}).get('pages') or {}
+        depicts_map = _fetch_commons_depicts_map(client, [p.get('pageid') for p in list(pages.values())[:10]])
+
         for page in pages.values():
-            ii = (page.get('imageinfo') or [{}])[0]
-            mime = (ii.get('mime') or '').lower()
-            w = int(ii.get('width') or 0)
-            h = int(ii.get('height') or 0)
-            if mime not in ('image/jpeg', 'image/png', 'image/webp') or w < 600 or h < 480:
-                continue
-            meta = ii.get('extmetadata') or {}
-            lic_short = (meta.get('LicenseShortName') or {}).get('value', '')
-            if not is_permissive_license(lic_short):
-                continue
-            orig_url = (ii.get('url') or '').split('?')[0]
-            dl_url = ii.get('thumburl') or orig_url
-            if not orig_url or orig_url in seen_urls or dl_url in seen_urls:
-                continue
             title_str = page.get('title', '')
-            desc_raw = (meta.get('ImageDescription') or {}).get('value', '')
-            desc_clean = re.sub(r'<[^>]+>', ' ', desc_raw).strip()[:300]
-            if is_watermark_or_stock_trap(f"{title_str} {desc_clean} {orig_url}"):
-                continue
-            artist_raw = (meta.get('Artist') or {}).get('value', 'Wikipedia Commons Contributor')
-            artist_clean = re.sub(r'<[^>]+>', '', artist_raw).strip()[:120]
-            seen_urls.add(orig_url)
-            seen_urls.add(dl_url)
             q_idx, q_text = title_meta_map.get(title_str, (0, queries[0] if queries else ''))
-            cand = {
-                'source_name': 'WIKIPEDIA_PAGEIMAGES',
-                'asset_id': compute_asset_id('WIKIPEDIA_PAGEIMAGES', orig_url),
-                'commons_title': title_str,
-                'description': desc_clean,
-                'source_url': orig_url,
-                'download_url': dl_url,
-                'description_url': ii.get('descriptionurl') or orig_url,
-                'license': lic_short,
-                'artist': artist_clean or 'Wikipedia Commons Contributor',
-                'width': w,
-                'height': h,
-                'mime': mime,
-                'query': q_text,
-                'query_index': q_idx,
-            }
-            fmt = 'SHORTS' if prefer_portrait else 'LONG_FORM'
-            pre_score = score_visual_candidate(cand, intent_obj, metrics=None, format_type=fmt)
-            if not pre_score.get('rejected_reason'):
-                cand['pre_score'] = pre_score['total_score']
+            cand = _build_commons_candidate(
+                page,
+                source_name='WIKIPEDIA_PAGEIMAGES',
+                q_idx=q_idx,
+                query=q_text,
+                prefer_portrait=prefer_portrait,
+                seen_urls=seen_urls,
+                requirement=requirement,
+                depicts_list=depicts_map.get(page.get('pageid'), []),
+                diagnostics=diagnostics,
+            )
+            if cand is not None:
                 candidates.append(cand)
 
     candidates.sort(key=lambda c: c.get('pre_score', 0.0), reverse=True)
@@ -370,12 +473,12 @@ def search_openverse_images(
     limit: int = 8,
     intent: Optional[Dict[str, Any]] = None,
     diagnostics: Optional[Dict[str, Any]] = None,
+    requirement: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Queries free anonymous Openverse API strictly for CC0 / PD / CC-BY permissive bitmap photos."""
     headers = {'User-Agent': WIKIMEDIA_USER_AGENT}
     candidates: List[Dict[str, Any]] = []
     seen_urls: Set[str] = set(exclude_urls or set())
-    intent_obj = intent or {'positive_hints': [], 'negative_hints': [], 'entity_tokens': []}
 
     with httpx.Client(timeout=8.0, headers=headers, follow_redirects=True) as client:
         for q_idx, query in enumerate(queries[:2]):
@@ -401,19 +504,24 @@ def search_openverse_images(
                 if lic not in ('CC0', 'PDM', 'BY', 'BY-SA'):
                     continue
                 lic_readable = 'CC0' if lic in ('CC0', 'PDM') else f"CC {lic}"
-                title_str = str(item.get('title') or query)
-                if is_watermark_or_stock_trap(f"{title_str} {orig_url}"):
-                    continue
+                lic_url = str(item.get('license_url') or '')
+                title_str = str(item.get('title') or '')
+                tags = [str(t.get('name')) for t in (item.get('tags') or []) if isinstance(t, dict) and t.get('name')]
                 seen_urls.add(orig_url)
                 cand = {
                     'source_name': 'OPENVERSE',
                     'asset_id': compute_asset_id('OPENVERSE', orig_url),
-                    'commons_title': title_str[:160],
+                    'commons_title': title_str[:160] or query,
+                    'object_name': title_str[:160],
                     'description': title_str[:250],
+                    'categories': tags,
+                    'depicts': [],
                     'source_url': orig_url,
+                    'original_url': orig_url,
                     'download_url': orig_url,
                     'description_url': item.get('foreign_landing_url') or orig_url,
                     'license': lic_readable,
+                    'license_url': lic_url,
                     'artist': str(item.get('creator') or 'Openverse Contributor')[:120],
                     'width': w,
                     'height': h,
@@ -421,10 +529,15 @@ def search_openverse_images(
                     'query': query,
                     'query_index': q_idx,
                 }
-                pre_score = score_visual_candidate(cand, intent_obj, metrics=None, format_type='LONG_FORM')
-                if not pre_score.get('rejected_reason'):
-                    cand['pre_score'] = pre_score['total_score']
-                    candidates.append(cand)
+                if requirement is not None:
+                    sem = evaluate_candidate_semantic_accuracy(cand, requirement)
+                    if not sem['semantic_passed']:
+                        continue
+                    qual = evaluate_candidate_visual_quality(cand, metrics=None, format_type='LONG_FORM')
+                    cand['pre_score'] = round(sem['semantic_score'] * 0.7 + qual['visual_quality_score'] * 0.3, 2)
+                else:
+                    cand['pre_score'] = evaluate_candidate_visual_quality(cand, metrics=None, format_type='LONG_FORM')['visual_quality_score']
+                candidates.append(cand)
 
     candidates.sort(key=lambda c: c.get('pre_score', 0.0), reverse=True)
     return candidates
@@ -436,11 +549,11 @@ def search_nasa_images(
     limit: int = 8,
     intent: Optional[Dict[str, Any]] = None,
     diagnostics: Optional[Dict[str, Any]] = None,
+    requirement: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Queries free NASA Image & Video Library API (no key, Public Domain) for Space/Science."""
     candidates: List[Dict[str, Any]] = []
     seen_urls: Set[str] = set(exclude_urls or set())
-    intent_obj = intent or {'positive_hints': [], 'negative_hints': [], 'entity_tokens': []}
 
     with httpx.Client(timeout=10.0, headers={'User-Agent': WIKIMEDIA_USER_AGENT}, follow_redirects=True) as client:
         for q_idx, query in enumerate(queries[:2]):
@@ -465,15 +578,21 @@ def search_nasa_images(
                 nasa_id = data.get('nasa_id', '')
                 title_str = data.get('title', query)
                 desc_str = (data.get('description') or '')[:300]
+                keywords = [str(k) for k in (data.get('keywords') or []) if k]
                 cand = {
                     'source_name': 'NASA_IMAGES',
                     'asset_id': compute_asset_id('NASA_IMAGES', img_link),
                     'commons_title': f"NASA:{nasa_id} {title_str}",
+                    'object_name': title_str,
                     'description': desc_str,
+                    'categories': keywords,
+                    'depicts': [],
                     'source_url': img_link,
+                    'original_url': img_link,
                     'download_url': img_link,
                     'description_url': f"https://images.nasa.gov/details/{nasa_id}" if nasa_id else img_link,
                     'license': 'Public domain (NASA)',
+                    'license_url': 'https://www.nasa.gov/multimedia/guidelines/index.html',
                     'artist': data.get('center') or 'NASA',
                     'width': 1280,
                     'height': 853,
@@ -481,7 +600,13 @@ def search_nasa_images(
                     'query': query,
                     'query_index': q_idx,
                 }
-                cand['pre_score'] = score_visual_candidate(cand, intent_obj, metrics=None, format_type='LONG_FORM')['total_score']
+                if requirement is not None:
+                    sem = evaluate_candidate_semantic_accuracy(cand, requirement)
+                    if not sem['semantic_passed']:
+                        continue
+                    cand['pre_score'] = round(sem['semantic_score'] * 0.7 + 25.0, 2)
+                else:
+                    cand['pre_score'] = 90.0
                 candidates.append(cand)
     candidates.sort(key=lambda c: c.get('pre_score', 0.0), reverse=True)
     return candidates
@@ -505,6 +630,9 @@ def _download_or_load_candidate(
             with open(meta_path, 'r', encoding='utf-8') as mf:
                 meta = json.load(mf)
             meta.setdefault('asset_id', compute_asset_id(meta.get('asset_mode', cand.get('source_name', '')), cand['source_url'], meta.get('sha256', '')))
+            for k in ('object_name', 'categories', 'depicts', 'license_url', 'original_url', 'description_url'):
+                if cand.get(k) and not meta.get(k):
+                    meta[k] = cand[k]
             return {**meta, 'local_path': cached_path, 'cached': True, 'metrics': metrics, 'width': metrics['width'], 'height': metrics['height']}
         except Exception:
             pass
@@ -526,11 +654,16 @@ def _download_or_load_candidate(
             'asset_id': cand.get('asset_id') or compute_asset_id(source_mode, cand['source_url'], sha256),
             'asset_mode': source_mode,
             'commons_title': cand.get('commons_title', ''),
+            'object_name': cand.get('object_name', ''),
             'description': cand.get('description', ''),
+            'categories': list(cand.get('categories') or []),
+            'depicts': list(cand.get('depicts') or []),
             'source_url': cand['source_url'],
+            'original_url': cand.get('original_url', cand['source_url']),
             'download_url': dl_url,
             'description_url': cand.get('description_url', cand['source_url']),
             'license': cand['license'],
+            'license_url': cand.get('license_url', ''),
             'artist': cand['artist'],
             'query': cand['query'],
             'sha256': sha256,
@@ -617,15 +750,24 @@ def resolve_scene_visual_asset(
         raise ValueError("INVALID_CUSTOM_QUERY: Custom search query cannot be blank.")
 
     scene_obj = {'visual_cue': visual_cue, 'narration': narration, 'visual_generation_prompt': visual_cue}
-    intent = analyze_scene_visual_intent(
+    requirement = extract_scene_visual_requirements(
         topic_title=topic_title or visual_cue,
         scene=scene_obj,
         category=category,
+        custom_query=custom_query,
+        scene_number=scene_number,
+        total_scenes=total_scenes,
+        format_type=format_type,
+    )
+    intent = analyze_scene_visual_intent(
+        topic_title=topic_title or visual_cue,
+        scene=scene_obj,
+        category=requirement['category'],
         scene_number=scene_number,
         total_scenes=total_scenes,
         custom_query=custom_query,
     )
-    queries = list(intent['queries'])
+    queries = list(requirement['search_queries'])
     excl_ids = set(exclude_asset_ids or set())
     max_attempts = max(1, min(int(max_retries), 3))
 
@@ -633,7 +775,7 @@ def resolve_scene_visual_asset(
         current_queries = list(queries)
         seen_attempt_urls: Set[str] = set(used_urls or set())
         best_choice: Optional[Dict[str, Any]] = None
-        best_score = -1.0
+        best_sort_key: Tuple[float, float] = (-1.0, -1.0)
 
         for attempt_idx in range(max_attempts):
             diag['retry_count'] = attempt_idx
@@ -642,42 +784,44 @@ def resolve_scene_visual_asset(
 
             try:
                 if attempt_idx == 0:
-                    if intent['category'] == 'SCIENCE_SPACE':
+                    if requirement['category'] == 'SCIENCE_SPACE':
                         diag['providers_tried'].append('NASA_IMAGES')
                         raw_candidates.extend(search_nasa_images(
-                            current_queries, exclude_urls=seen_attempt_urls, limit=8, intent=intent, diagnostics=diag
+                            current_queries, exclude_urls=seen_attempt_urls, limit=8, intent=intent, diagnostics=diag, requirement=requirement
                         ))
                     diag['providers_tried'].append('WIKIMEDIA_COMMONS')
                     raw_candidates.extend(search_wikimedia_commons(
                         current_queries, prefer_portrait=prefer_portrait, exclude_urls=seen_attempt_urls,
-                        limit=12, intent=intent, diagnostics=diag
+                        limit=12, intent=intent, diagnostics=diag, requirement=requirement
                     ))
                 elif attempt_idx == 1:
-                    diag['recovery_actions'].append('Alternate provider WIKIPEDIA_PAGEIMAGES + secondary query expansion')
+                    diag['recovery_actions'].append('Alternate provider WIKIPEDIA_PAGEIMAGES + secondary focused queries')
                     alt_queries = _generate_broadened_queries(current_queries, intent)
+                    # Filter overly broad single-word queries cleanly
+                    alt_queries = [aq for aq in alt_queries if aq.lower() not in {'shiva', 'temple', 'hindu', 'religion'}]
                     diag['queries_tried'].extend(q for q in alt_queries if q not in diag['queries_tried'])
                     diag['providers_tried'].append('WIKIPEDIA_PAGEIMAGES')
                     raw_candidates.extend(search_wikipedia_pageimages(
                         current_queries + alt_queries, prefer_portrait=prefer_portrait, exclude_urls=seen_attempt_urls,
-                        limit=8, intent=intent, diagnostics=diag
+                        limit=8, intent=intent, diagnostics=diag, requirement=requirement
                     ))
                     if alt_queries:
                         raw_candidates.extend(search_wikimedia_commons(
                             alt_queries, prefer_portrait=prefer_portrait, exclude_urls=seen_attempt_urls,
-                            limit=12, intent=intent, diagnostics=diag
+                            limit=12, intent=intent, diagnostics=diag, requirement=requirement
                         ))
                 else:
-                    diag['recovery_actions'].append('Retry attempt 3: Openverse fallback + broadened anchor keywords')
-                    broad_queries = _generate_broadened_queries(current_queries, intent)
+                    diag['recovery_actions'].append('Retry attempt 3: Openverse + NASA/Commons focused verification')
+                    broad_queries = [aq for aq in _generate_broadened_queries(current_queries, intent) if len(aq.split()) >= 2]
                     diag['providers_tried'].append('OPENVERSE')
                     raw_candidates.extend(search_openverse_images(
                         broad_queries or current_queries, exclude_urls=seen_attempt_urls,
-                        limit=8, intent=intent, diagnostics=diag
+                        limit=8, intent=intent, diagnostics=diag, requirement=requirement
                     ))
                     if not raw_candidates and broad_queries:
                         raw_candidates.extend(search_wikimedia_commons(
                             broad_queries, prefer_portrait=prefer_portrait, exclude_urls=seen_attempt_urls,
-                            limit=12, intent=intent, diagnostics=diag
+                            limit=12, intent=intent, diagnostics=diag, requirement=requirement
                         ))
             except Exception as search_err:
                 logger.warning("Visual lookup attempt %d failed (%s)", attempt_idx + 1, sanitize_log_text(search_err))
@@ -698,8 +842,8 @@ def resolve_scene_visual_asset(
 
             evaluated: List[Dict[str, Any]] = []
             with httpx.Client(timeout=18.0, headers={'User-Agent': WIKIMEDIA_USER_AGENT}, follow_redirects=True) as dl_client:
-                for idx_c, cand in enumerate(raw_candidates[:6]):
-                    if best_choice and idx_c >= 2 and best_score >= 92.0:
+                for idx_c, cand in enumerate(raw_candidates[:8]):
+                    if best_choice and idx_c >= 3 and best_sort_key[0] >= 92.0 and best_sort_key[1] >= 85.0:
                         break
                     dl = _download_or_load_candidate(cand, cache_dir, http_client=dl_client)
                     if not dl:
@@ -720,32 +864,80 @@ def resolve_scene_visual_asset(
                         evaluated.append({
                             'commons_title': cand.get('commons_title'),
                             'source_url': cand['source_url'],
-                            'score': 0.0,
+                            'semantic_score': 0.0,
+                            'visual_quality_score': 0.0,
                             'rejected': 'PERCEPTUAL_DUPLICATE',
                         })
                         continue
 
-                    scored = score_visual_candidate(cand, intent, metrics=metrics, format_type=format_type)
+                    # GATE A: Hard Semantic Accuracy Verification (including Vision AI if installed)
+                    sem = evaluate_candidate_semantic_accuracy(
+                        {**dl, **cand},
+                        requirement,
+                        local_image_path=dl.get('local_path'),
+                    )
+                    if not sem['semantic_passed']:
+                        rej_code = str(sem.get('rejection_reason') or 'IRRELEVANT_IMAGE').split(':', 1)[0]
+                        diag['rejected_reasons'].append(rej_code)
+                        diag['last_error_code'] = rej_code if sem.get('semantic_status') != 'NEEDS_MANUAL_REVIEW' else 'NEEDS_MANUAL_REVIEW'
+                        evaluated.append({
+                            'commons_title': cand.get('commons_title'),
+                            'source_url': cand['source_url'],
+                            'license': cand.get('license'),
+                            'semantic_passed': False,
+                            'semantic_status': sem['semantic_status'],
+                            'semantic_score': sem['semantic_score'],
+                            'visual_quality_score': 0.0,
+                            'rejected': sem.get('rejection_reason'),
+                        })
+                        continue
+
+                    # GATE B: Visual Quality Evaluation (executed ONLY after Gate A passes)
+                    qual = evaluate_candidate_visual_quality(
+                        {**dl, **cand},
+                        metrics=metrics,
+                        format_type=format_type,
+                    )
                     eval_entry = {
                         'commons_title': cand.get('commons_title'),
                         'source_url': cand['source_url'],
                         'license': cand.get('license'),
-                        'score': scored['total_score'],
-                        'rejected': scored.get('rejected_reason'),
-                        'breakdown': scored.get('breakdown'),
+                        'semantic_passed': True,
+                        'semantic_status': sem['semantic_status'],
+                        'semantic_score': sem['semantic_score'],
+                        'visual_quality_score': qual['visual_quality_score'],
+                        'rejected': qual.get('rejection_reason'),
+                        'breakdown': qual.get('breakdown'),
                     }
                     evaluated.append(eval_entry)
-                    if scored.get('rejected_reason'):
-                        diag['rejected_reasons'].append(scored['rejected_reason'])
+                    if not qual['quality_passed']:
+                        diag['rejected_reasons'].append(str(qual.get('rejection_reason') or 'LOW_RESOLUTION').split(':', 1)[0])
                         continue
-                    if scored['total_score'] > best_score:
-                        best_score = scored['total_score']
+
+                    sort_key = (float(sem['semantic_score']), float(qual['visual_quality_score']))
+                    if sort_key > best_sort_key:
+                        best_sort_key = sort_key
+                        combined_score = round(sem['semantic_score'] * 0.65 + qual['visual_quality_score'] * 0.35, 2)
                         best_choice = {
                             **dl,
                             'asset_id': dl_id,
-                            'category': intent['category'],
-                            'selection_score': scored['total_score'],
-                            'score_breakdown': scored['breakdown'],
+                            'category': requirement['category'],
+                            'required_subject': requirement['primary_subject'],
+                            'subject_type': requirement['subject_type'],
+                            'semantic_passed': True,
+                            'semantic_status': sem['semantic_status'],
+                            'semantic_score': sem['semantic_score'],
+                            'visual_quality_score': qual['visual_quality_score'],
+                            'visual_quality_breakdown': qual['breakdown'],
+                            'verification_mode': sem['verification_mode'],
+                            'verification_reason': sem['reason'],
+                            'signals_matched': sem['signals_matched'],
+                            'selection_score': combined_score,
+                            'score_breakdown': {
+                                'semantic_accuracy_100': sem['semantic_score'],
+                                'visual_quality_100': qual['visual_quality_score'],
+                                **qual['breakdown'],
+                            },
                             'visual_search_query': cand.get('query', current_queries[0]),
                             'candidates_evaluated_count': len(raw_candidates),
                             'top_candidates_evaluated': evaluated,
@@ -760,16 +952,18 @@ def resolve_scene_visual_asset(
                 best_choice.pop('metrics', None)
                 return best_choice
 
-            # Record why attempt failed before looping to recovery strategy
-            diag['recovery_actions'].append(f"Attempt {attempt_idx + 1} yielded no acceptable distinct asset; escalating recovery.")
+            diag['recovery_actions'].append(f"Attempt {attempt_idx + 1} yielded no verified semantic match; escalating recovery.")
 
         if not allow_fallback_on_fail:
             err_code = diag.get('last_error_code') or 'EMPTY_SEARCH_RESULTS'
             raise RuntimeError(
-                f"{err_code}: Self-healing exhausted {max_attempts} attempts across {', '.join(dict.fromkeys(diag['providers_tried'])) or 'providers'} without a valid distinct replacement."
+                f"{err_code}: Self-healing exhausted {max_attempts} attempts for '{requirement['primary_subject']}' across {', '.join(dict.fromkeys(diag['providers_tried'])) or 'providers'} without a semantically verified asset."
             )
 
-    # Intelligent Fallback: Local Symbolic Illustrator (explicitly labeled as illustration)
+    # Intelligent Fallback ONLY when offline fixture mode OR abstract/non-specific fallback allowed
+    if not force_offline and not allow_fallback_on_fail:
+        raise RuntimeError("EMPTY_SEARCH_RESULTS: No verified candidate passed semantic accuracy.")
+
     w, h = (1080, 1920) if prefer_portrait else (1280, 720)
     target_dir = output_dir or cache_dir
     os.makedirs(target_dir, exist_ok=True)
@@ -786,21 +980,37 @@ def resolve_scene_visual_asset(
     with open(proc_path, 'rb') as pf:
         file_sha = hashlib.sha256(pf.read()).hexdigest()
     asset_id = compute_asset_id('LOCAL_GENERATED_ILLUSTRATION', '', file_sha)
+    sem_passed = bool(force_offline)
     return {
         'asset_id': asset_id,
         'asset_mode': 'LOCAL_GENERATED_ILLUSTRATION',
         'is_illustration': True,
-        'category': intent['category'],
+        'category': requirement['category'],
+        'required_subject': requirement['primary_subject'],
+        'subject_type': requirement['subject_type'],
+        'semantic_passed': sem_passed,
+        'semantic_status': 'OFFLINE_ILLUSTRATION' if force_offline else 'NEEDS_MANUAL_REVIEW',
+        'semantic_score': 75.0 if force_offline else 0.0,
+        'visual_quality_score': 74.0,
+        'verification_mode': 'OFFLINE_SYMBOLIC_FALLBACK' if force_offline else 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
+        'verification_reason': 'Offline symbolic illustration generated in test/offline mode.' if force_offline else 'No verified external candidate matched required subject; manual image selection required.',
+        'signals_matched': [],
         'commons_title': f"Local Symbolic Illustration (Scene {scene_number})",
+        'object_name': f"Symbolic Illustration (Scene {scene_number})",
         'description': f"Generated illustration for: {(custom_query or visual_cue)[:120]}",
+        'categories': [],
+        'depicts': [],
         'source_url': '',
+        'original_url': '',
         'download_url': '',
         'description_url': '',
         'license': 'LOCAL_GENERATED_ILLUSTRATION',
+        'license_url': '',
         'artist': 'TubePilot Local Symbolic Illustrator',
         'query': queries[0] if queries else topic_title,
         'visual_search_query': queries[0] if queries else topic_title,
         'sha256': file_sha,
+        'retrieved_at': datetime.now(timezone.utc).isoformat(),
         'perceptual_hash': metrics['ahash'],
         'selection_score': 74.0,
         'score_breakdown': {'fallback_illustration': True, 'edge_sharpness': metrics['edge_sharpness']},
@@ -867,7 +1077,25 @@ def generate_visual_quality_report(scenes: List[Dict[str, Any]], topic_title: st
             else:
                 seen_file_hashes[fhash] = idx
 
-        sc_score = float(meta.get('selection_score') or (80.0 if not issues else 20.0))
+        sc_sem_passed = meta.get('semantic_passed')
+        sc_sem_status = meta.get('semantic_status') or ('OFFLINE_ILLUSTRATION' if lic == 'LOCAL_GENERATED_ILLUSTRATION' else 'UNVERIFIED')
+        sc_sem_score = float(meta.get('semantic_score') or (80.0 if sc_sem_passed is not False else 0.0))
+        sc_vis_score = float(meta.get('visual_quality_score') or meta.get('selection_score') or (80.0 if not issues else 20.0))
+
+        # Hard Semantic Gate: NEVER allow high visual quality to compensate for semantic failure
+        if sc_sem_passed is False or sc_sem_status in ('REJECTED', 'NEEDS_MANUAL_REVIEW'):
+            issues.append(
+                f"Semantic verification did not pass ({sc_sem_status}): {meta.get('verification_reason') or 'Subject not verified.'}"
+            )
+        elif mode in ('WIKIMEDIA_COMMONS', 'WIKIPEDIA_PAGEIMAGES', 'NASA_IMAGES', 'OPENVERSE') and sc_sem_score < 70.0:
+            issues.append(f"Semantic accuracy score {sc_sem_score}/100 below 70.0 minimum threshold.")
+
+        if mode in ('WIKIMEDIA_COMMONS', 'WIKIPEDIA_PAGEIMAGES', 'NASA_IMAGES', 'OPENVERSE'):
+            lic_ok, lic_msg = verify_image_license_strict({**meta, 'asset_mode': mode})
+            if not lic_ok and lic_msg not in ' '.join(issues):
+                issues.append(lic_msg)
+
+        sc_score = sc_vis_score
         sc_passed = len(issues) == 0
         if not sc_passed:
             all_passed = False
@@ -875,13 +1103,26 @@ def generate_visual_quality_report(scenes: List[Dict[str, Any]], topic_title: st
         report_scenes.append({
             'scene_number': sc.get('scene_number', idx),
             'passed': sc_passed,
-            'selection_score': sc_score,
+            'semantic_passed': sc_sem_passed is not False and not any('Semantic' in i for i in issues),
+            'semantic_status': sc_sem_status,
+            'semantic_score': sc_sem_score,
+            'visual_quality_score': sc_vis_score,
+            'selection_score': round((sc_sem_score * 0.65 + sc_vis_score * 0.35), 2) if sc_sem_score else sc_score,
+            'required_subject': meta.get('required_subject') or '',
+            'verification_mode': meta.get('verification_mode') or 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
+            'verification_reason': meta.get('verification_reason') or '',
             'asset_mode': mode or 'CUSTOM_LOCAL_IMAGE',
             'is_illustration': bool(meta.get('is_illustration', False)),
             'visual_search_query': meta.get('visual_search_query') or meta.get('query') or '',
+            'commons_title': meta.get('commons_title', ''),
             'source_url': meta.get('source_url', ''),
+            'description_url': meta.get('description_url', ''),
+            'original_url': meta.get('original_url', meta.get('source_url', '')),
             'artist': meta.get('artist', ''),
             'license': lic or 'LOCAL_CUSTOM',
+            'license_url': meta.get('license_url', ''),
+            'sha256': meta.get('sha256', ''),
+            'retrieved_at': meta.get('retrieved_at', ''),
             'resolution': f"{img_metrics['width']}x{img_metrics['height']}",
             'contrast_stddev': img_metrics['contrast_stddev'],
             'edge_sharpness': img_metrics['edge_sharpness'],
@@ -889,12 +1130,46 @@ def generate_visual_quality_report(scenes: List[Dict[str, Any]], topic_title: st
         })
 
     avg_score = round(sum(s['selection_score'] for s in report_scenes) / len(report_scenes), 2)
+    avg_semantic = round(sum(s['semantic_score'] for s in report_scenes) / len(report_scenes), 2)
+    avg_quality = round(sum(s['visual_quality_score'] for s in report_scenes) / len(report_scenes), 2)
     return {
         'topic_title': topic_title,
         'overall_passed': all_passed,
         'scenes_count': len(report_scenes),
         'average_score': avg_score,
+        'average_semantic_score': avg_semantic,
+        'average_visual_quality_score': avg_quality,
+        'verification_mode': detect_local_vision_model() and 'LOCAL_VISION_AI' or 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS',
         'scenes': report_scenes,
+    }
+
+
+def build_attribution_report(scenes: List[Dict[str, Any]], draft_id: str = '', topic_title: str = '') -> Dict[str, Any]:
+    """Builds complete licensing and creator attribution report for all scene assets."""
+    entries = []
+    for idx, sc in enumerate(scenes, start=1):
+        meta = sc.get('asset_metadata') or sc
+        entries.append({
+            'scene_number': sc.get('scene_number', idx),
+            'commons_title': meta.get('commons_title', ''),
+            'source_provider': meta.get('asset_mode', ''),
+            'source_url': meta.get('source_url', ''),
+            'original_image_url': meta.get('original_url') or meta.get('source_url', ''),
+            'description_url': meta.get('description_url', ''),
+            'artist': meta.get('artist', ''),
+            'license': meta.get('license', ''),
+            'license_url': meta.get('license_url', ''),
+            'sha256': meta.get('sha256', ''),
+            'download_timestamp': meta.get('retrieved_at', ''),
+            'verification_mode': meta.get('verification_mode', 'CONSERVATIVE_METADATA_AND_PIXEL_CHECKS'),
+            'semantic_status': meta.get('semantic_status', ''),
+        })
+    return {
+        'draft_id': draft_id,
+        'topic_title': topic_title,
+        'generated_at': datetime.now(timezone.utc).isoformat(),
+        'assets_count': len(entries),
+        'assets': entries,
     }
 
 

@@ -2,7 +2,7 @@ import logging
 import os
 import re
 from typing import Any, Dict, Optional, Set
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from .asset_resolver import resolve_scene_visual_asset
 from .thumbnail_generator import draw_shaped_text_region, get_font, wrap_text
@@ -169,6 +169,35 @@ def _render_hud_overlay(
     return overlay
 
 
+def _compute_salient_centering(rgb_img: Image.Image) -> tuple[float, float]:
+    """
+    Estimates visual detail / subject centroid on an edge map so smart cropping keeps
+    landmarks, deities, tridents, or focal objects centered instead of clipping them.
+    """
+    try:
+        small = rgb_img.resize((64, 64), Image.Resampling.BILINEAR).convert("L").filter(ImageFilter.FIND_EDGES)
+        px = list(small.get_flattened_data() if hasattr(small, 'get_flattened_data') else small.getdata())
+        total_w = 0.0
+        sum_x = 0.0
+        sum_y = 0.0
+        for idx, val in enumerate(px):
+            if val < 12:
+                continue
+            y_i, x_i = divmod(idx, 64)
+            # Favor central band slightly over extreme bottom margins (copyright/crowd edges)
+            weight = float(val) * (0.75 if y_i > 54 else 1.0)
+            total_w += weight
+            sum_x += weight * (x_i / 63.0)
+            sum_y += weight * (y_i / 63.0)
+        if total_w > 0:
+            cx = min(0.75, max(0.25, sum_x / total_w))
+            cy = min(0.55, max(0.22, (sum_y / total_w) * 0.9))
+            return (round(cx, 3), round(cy, 3))
+    except Exception:
+        pass
+    return (0.5, 0.30)
+
+
 def generate_scene_card(
     scene_number: int,
     total_scenes: int,
@@ -228,8 +257,8 @@ def generate_scene_card(
 
     with Image.open(resolved_art_path) as raw_im:
         raw_rgb = raw_im.convert("RGB")
-        # Smart upper-center focus (0.5, 0.30) avoids cropping faces, heads, or peaks
-        fitted_bg = ImageOps.fit(raw_rgb, (bg_w, bg_h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.30))
+        centering = _compute_salient_centering(raw_rgb)
+        fitted_bg = ImageOps.fit(raw_rgb, (bg_w, bg_h), method=Image.Resampling.LANCZOS, centering=centering)
         fitted_bg.save(bg_fitted_path, quality=95)
         preview_bg = fitted_bg.resize((width, height), Image.Resampling.LANCZOS).convert("RGBA")
 

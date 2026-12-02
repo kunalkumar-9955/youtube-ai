@@ -187,6 +187,8 @@ def classify_visual_exception(exc: Exception) -> VisualErrorSpec:
     for code, spec in VISUAL_ERROR_REGISTRY.items():
         if code.lower() in msg:
             return spec
+    if any(tok in msg for tok in ('semantic_verification_failed', 'primary_subject_missing', 'subject_mismatch', 'forbidden_element_detected', 'filename_only_unverified', 'category_only_unverified', 'needs_manual_review')):
+        return VISUAL_ERROR_REGISTRY['IRRELEVANT_IMAGE']
     if 'empty search' in msg or 'custom search query' in msg:
         return VISUAL_ERROR_REGISTRY['INVALID_CUSTOM_QUERY']
     if '429' in msg or 'rate limit' in msg or 'too many requests' in msg:

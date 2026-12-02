@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 import imageio_ffmpeg
 
 from apps.media_engine.visuals.asset_resolver import (
+    build_attribution_report,
     create_contact_sheet,
     generate_visual_quality_report,
     resolve_scene_visual_asset,
@@ -488,6 +489,7 @@ def preview_draft_visuals(
             force_offline=force_offline_visuals,
             custom_query=custom_q,
             category=detected_category,
+            allow_fallback_on_fail=bool(force_offline_visuals),
         )
         meta = dict(vis_res.get('asset_metadata', {}) or {})
         meta.setdefault('asset_version', 1)
@@ -517,11 +519,17 @@ def preview_draft_visuals(
     if progress_callback:
         progress_callback(92, 'composing_contact_sheet')
     report = validate_scene_visuals(rendered_scenes, topic_title=draft.title)
+    attribution = build_attribution_report(rendered_scenes, draft_id=str(draft.id), topic_title=draft.title)
+    import json as _json
+    attr_path = os.path.join(output_dir, f"{draft.id}_attribution_report.json")
+    with open(attr_path, 'w', encoding='utf-8') as af:
+        _json.dump(attribution, af, ensure_ascii=False, indent=2)
+
     contact_sheet_path = os.path.join(output_dir, f"{draft.id}_contact_sheet.png")
     create_contact_sheet(
         [va['composed_frame_path'] for va in visual_assets_report],
         contact_sheet_path,
-        labels=[f"S{va['scene_number']}: {va.get('asset_mode', '')[:10]} ({int(round(va.get('selection_score', 0)))}pt)" for va in visual_assets_report],
+        labels=[f"S{va['scene_number']}: {va.get('asset_mode', '')[:10]} ({int(round(va.get('semantic_score') or va.get('selection_score', 0)))}sem)" for va in visual_assets_report],
         cols=4,
     )
     cs_hash = calculate_file_sha256(contact_sheet_path)
@@ -560,7 +568,7 @@ def preview_draft_visuals(
         quality_score=report['average_score'],
         contact_sheet_hash=cs_hash,
         contact_sheet_version=cs_version,
-        source_metadata={'scenes_count': len(visual_assets_report)},
+        source_metadata={'scenes_count': len(visual_assets_report), 'attribution_report_path': attr_path},
         completed_at=timezone.now(),
     )
 
@@ -574,6 +582,8 @@ def preview_draft_visuals(
         'contact_sheet_hash': cs_hash,
         'contact_sheet_version': cs_version,
         'visual_quality_report': report,
+        'attribution_report': attribution,
+        'attribution_report_path': attr_path,
         'visual_assets': visual_assets_report,
     }
 
