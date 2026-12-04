@@ -91,3 +91,6 @@ backups/
 # Local Redis 7 Binaries & Data
 redis7/
 
+# Added by Project Command Center AI Agent
+secrets.json
+*.pyc
